@@ -17,7 +17,6 @@ preview/
 .DS_Store
 
 media/raw/
-bench/results-harness.err
 
 # Downloaded benchmark data and per-run workspaces
 bench/lcb/data/

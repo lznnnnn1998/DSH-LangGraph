@@ -1,54 +1,30 @@
-# benchmark harness
+# media tools
 
-A small, one-run-per-cell harness for the report in [`../docs/BENCHMARK.md`](../docs/BENCHMARK.md).
-It compares the stock DSH ordinary loop with the plugin's ordinary loop and forced graphs on
-two deterministic tasks.
+Two scripts used to produce the README and gallery media. They are not part of the plugin
+runtime.
 
-## Prerequisites
+## demo-video.mjs
 
-- A DSH checkout at `DSH_ROOT` (default `/Users/zhinan/deepseek-harness`).
-- The stock `headless` profile (no plugin) and the `lgh` profile with this plugin linked.
-- A configured DeepSeek route; the same model for every arm.
-- The tasks write under `$DSH_ROOT/.lg-bench/work` so DSH's workspace-write policy allows them.
-
-## Run
+Records a completed DSH Web session with Playwright: opens the session, scrolls the
+transcript, opens the trajectory and the LangGraph panel, and saves a `.webm` plus a
+screenshot. It needs a running DSH Web URL with its token, and Playwright resolved from a
+DSH checkout.
 
 ```sh
-# all six comparable headless cells (official / plain / default × two tasks)
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs
-
-# one cell
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs fanout official
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs report plain
-
-# forced graph cells (the task text asks for a graph)
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs fanout coarse
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs fanout fine
+DEMO_URL='http://localhost:3085/?token=…' \
+DSH_HARNESS=/path/to/deepseek-harness \
+node bench/demo-video.mjs
 ```
 
-Conditions:
+Outputs `media/dsh-langgraph-demo.webm` and `gallery/assets/session.png`.
 
-| Condition | Profile | What it does |
-|---|---|---|
-| `official` | `headless` | stock DSH, ordinary tools, no plugin |
-| `plain` | `lgh` | plugin installed, but the task says ordinary tools / no graph |
-| `default` | `lgh` | plugin prompt decides; no forced graph |
-| `coarse` | `lgh` | task text asks for a coarse graph (agent nodes) |
-| `fine` | `lgh` | task text asks for a fine graph (tool/model + map) |
+## make-gif.mjs
 
-## Metrics
+Turns the recording into the looping GIF used at the top of the README. Frames are decoded
+in Chrome — the host has no ffmpeg delegate — and assembled with ImageMagick.
 
-`success` is a deterministic output check (`36` for the fan-out sum; `Beta: Chen` for the
-report). `tokens` is the sum of `step_end` usage reported by DSH; it includes input, output
-and cache reads, so it is comparable between cells but is not a bill. Graph-internal model
-calls may not all appear as DSH `step_end` events; treat the graph arms' token counts as a
-lower bound. `seconds` is wall time including model calls.
+```sh
+node bench/make-gif.mjs --start 24 --end 33 --fps 8 --width 800
+```
 
-The 12-topic gate case in the report is Web-only (a headless profile has no answerer); its
-numbers come from the real `lgtest` sessions, not this harness.
-
-## Caveats
-
-One run per cell; one model; one host; the forced graph arms were recorded before the
-current guide/law and tool-schema validation, and include their failure/recovery costs. The
-report is a directional comparison, not a leaderboard.
+Outputs `media/dsh-langgraph-demo.gif`.

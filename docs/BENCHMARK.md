@@ -1,68 +1,75 @@
-# A small DSH benchmark: ordinary loop vs dsh-langgraph graphs
+# Benchmarking dsh-langgraph
 
-**Date:** 2026-11-27 · **Plugin:** dsh-langgraph 1.5.0 ·
-**DSH:** local `deepseek-harness` checkout · **Model:** DeepSeek-V4.1-Flash · **Host:** one
-macOS machine.
+**Date:** 2026-11-30 · **Plugin:** 1.6.1 · **DSH:** local `deepseek-harness` checkout ·
+**Model:** DeepSeek-V4.1-Flash (`deepseek-flash`) on every harness · **Host:** one macOS
+machine.
 
-This is a directional comparison, not a leaderboard. The question: when does an explicit
-graph buy enough at a seam to justify its cost over the stock DSH ordinary loop?
+Two public benchmarks and one case study. The benchmarks compare the stock DSH ordinary
+loop, the plugin's ordinary loop, and Claude Code on identical tasks with the same model;
+the case study shows what a composed graph costs when a human signature is part of the
+work. This is a directional comparison, not a leaderboard.
 
-## Setup
+## LiveCodeBench
 
-The stock **official** arm uses the `headless` profile with no plugin. The **plugin**
-arms use the `lgh` profile with this package linked. Both use the same model, workspace
-policy, and task text. The headless tasks have no human gate, so they can run unattended.
+Thirty problems from `livecodebench/code_generation_lite` (release file `test6.jsonl`, an
+AtCoder slice), ten each of easy, medium and hard, chosen by a fixed seed over a hash of
+the question id. The sample, the release and the source file's sha256 are pinned; the data
+is downloaded, never redistributed.
 
-Two deterministic tasks:
+The agent gets the statement as `problem.txt` and must write `solution.py`; grading runs
+that program against LiveCodeBench's private tests, which the agent never sees. Each run
+has an 1800s budget.
 
-| Task | Input | Output check |
-|---|---|---|
-| `fanout` | 8 files, each `Score: N` | exactly `36` |
-| `report` | 3 project files with a service count | exactly `Beta: Chen` |
+| Harness | Pass | Easy / medium / hard | Median time | Median tokens in / out |
+|---|---:|---|---:|---:|
+| Stock DSH (`headless`) | **29/30** | 10/10 · 10/10 · 9/10 | 23s | 9.1K / 1.5K |
+| DSH + plugin (`lgh`) | **29/30** | 10/10 · 10/10 · 9/10 | 33s | 9.4K / 1.8K |
+| Claude Code CLI | **29/30** | 10/10 · 10/10 · 9/10 | 21s | 148.8K / 1.1K |
 
-The task text for `plain` explicitly asks for ordinary DSH tools and forbids the graph
-tools. `default` leaves the choice to the plugin's prompt. `coarse` and `fine` force a
-graph in the task text. One run per cell. The harness is in
-[`bench/run.mjs`](../bench/run.mjs); the commands are in [`bench/README.md`](../bench/README.md).
+Claude Code runs with `--model deepseek-flash` against DeepSeek's Anthropic-compatible
+endpoint, so all three arms see the same model. Its input count includes its system prompt
+and cache reads, so token columns are only comparable within a harness.
 
-`tokens` is the sum of DSH `step_end` usage (input + output + cache reads). It is
-comparable between cells but is not a bill. Graph-internal model calls may not all appear
-as `step_end`; treat the graph arms as a lower bound.
+- Every harness passes 29 of 30 and misses the **same** problem, `abc397_d`, on hidden test
+  39. Easy and medium are swept by all three.
+- Three cells were first cut off by a 600s budget — `arc196_d` for the plugin and Claude
+  Code, `arc196_c` for Claude Code — and were re-run at 1800s, where all three passed. The
+  spread in the first pass was the budget, not the harness.
+- Paired against stock on the same 30 problems, the plugin was faster on 13, slower on 16
+  and even on 1: a median difference of **+2s** and **+27 output tokens**. No graph was
+  composed during the arm — on a single-file task the plugin stays with the ordinary loop.
 
-## Headless results
+## SciCode
 
-`time / reported tokens / steps`; every cell produced the expected file.
+Sixty-five problems, 291 sub-steps, from `SciCode1/SciCode`. Each sub-step is one function,
+and later steps may use the code written earlier; grading compares the output against the
+authors' numeric targets, which the agent never sees. The protocol mirrors the official
+evaluation: one agent run per sub-step, with the code already written placed above the new
+file. Steps of one problem are sequential; different problems and harnesses run in
+parallel.
 
-| Task | Official DSH (headless) | Plugin `plain` | Plugin `default` | Forced coarse | Forced fine |
-|---|---:|---:|---:|---:|---:|
-| `fanout` (8 files, sum) | 16s / 72.5K / 5 | 9s / 65.2K / 4 | 9s / 64.0K / 4 | 45s / 264.9K / 12 | 60s / 393.4K / 15 |
-| `report` (3 files, pick) | 7s / 41.1K / 3 | 9s / 63.3K / 4 | 10s / 79.7K / 5 | 30s / 124.2K / 6 | 39s / 229.0K / 10 |
+| Harness | Steps passed | Problems with every step | Median step time |
+|---|---:|---:|---:|
+| Stock DSH (`headless`) | **199/291** (68.4%) | 21/65 | 60s |
+| DSH + plugin (`lgh`) | **183/291** (62.9%) | 17/65 | 64s |
+| Claude Code CLI | **111/291** (38.1%) | 6/65 | 115s |
 
-The six ordinary-loop cells come from one `bench/run.mjs` run
-([results](../bench/results-harness.json)); the forced-graph columns are the earlier
-1.5.0 matrix, because that run deliberately forced coarse/fine graphs. A second official
-run measured 12s / 73.9K / 5 and 7s / 41.2K / 3; a second plain run measured 7s / 81.1K
-and 9s / 46.9K. The variance at this size is large.
+- A sub-step has no visible test: the function has to exist before anything can check it,
+  and a wrong sign, unit or boundary condition fails the hidden targets. This is a much
+  harder sample than the three-problem pilot that preceded it.
+- Pairing the two DSH arms step by step gives 169 both-pass, 78 both-fail, 30 stock-pass
+  and plugin-fail, 14 the other way. The raw difference is real at the step level, but
+  steps inside a problem are chained — one failure propagates to later steps — so treat it
+  as directional, not as a significant gap.
+- Claude Code's lower rate is mostly chain effects: its first failure in a problem tends to
+  take the rest of that problem with it.
 
-At n=1 there is **no consistent winner** between the official loop and the plugin's
-ordinary loop: they sit in the same roughly 40–80K reported-token band, and the faster
-arm changes between tasks. The plugin's system prompt and three tools do not impose a
-reliable tax; the extra tokens are within run-to-run noise. The default plugin prompt did
-**not** compose on either small task — it stayed with the ordinary loop. That is the
-intended conservative behavior.
+## Case study: a 12-topic brief
 
-The forced graphs cost roughly **3–5×** the ordinary loop in tokens. The coarse graph is
-agent-heavy; the fine graph has more tool/model rows. Both forced arms are the earlier
-1.5.0 runs; they first hit a strict `bool` / `No files found` failure and recovered
-through fork or re-compose, so their time/token totals include that recovery. The current
-guide/law, `file_path` correction and compose-time tool-argument validation remove two of
-those first-failure classes; the numbers are still a useful upper bound on the cost of
-forcing a graph at a small seam.
-
-## The 12-topic Web case
-
-The larger case is Web-only because it has a human gate; a headless profile has no
-answerer. It is the same 12-topic brief used by the gallery and the demo video:
+A real DSH Web session, recorded as the demo video: read 12 topic files, extract one
+Topic / Claim / Risk row per file, draft an outline, pause for a human, then write the
+brief. It is the one place where a composed graph was compared against the loop on the
+same work.
 
 | Approach | Wall | Steps | Tokens | Result |
 |---|---:|---:|---:|---|
@@ -72,45 +79,34 @@ answerer. It is the same 12-topic brief used by the gallery and the demo video:
 
 The fine graph is two 12-item maps (read + extract), an outline model, a human gate, a
 compose model and a write. It is slower than the ordinary loop by ~2s, uses ~1.8× the
-reported tokens, and is about **half** the coarse agent graph. The coarse graph's write
-node dropped headings and needed a manual fix; the fine graph wrote the approved outline
-faithfully.
+reported tokens, and is about **half** the coarse agent graph. It is the first shape where
+the explicit fan-out, the human signature and the durable thread start to earn their
+overhead — and even there the loop is cheaper in tokens.
 
 ## What this says
 
-- **Do not reach for a graph on a one- or two-step task.** The ordinary loop — official
-  or plugin — is the baseline; at these sizes the two are within noise.
-- **A graph is a seam tax.** At 8 files and 3 files the tax does not pay. The 12-topic
-  map/extract case is the first shape where the explicit fan-out, the human signature and
-  the durable thread start to earn their overhead; even there, the loop is cheaper in
-  tokens.
-- **Fine is not automatically worse than coarse.** For a genuine per-item fan-out, a
-  map of the same role (fine) was about half the cost of four open-ended agent phases
-  (coarse), and produced a more faithful file. The earlier "fine is harmful" result was
-  the manual and validation, not the shape.
-- **The only robust signal is the graph tax.** Small ordinary-loop differences move with
-  the run; the 3–5× graph cost and the 12-topic fine/coarse gap do not.
-- **The honest default is the product.** The plugin's system prompt says "compose only
-  at seams"; the benchmark shows why.
+- **The plugin does not slow down ordinary work.** It matched stock DSH exactly on
+  LiveCodeBench (29/30 each, same miss) and stayed within a few points on SciCode's chained
+  sub-steps.
+- **No graph was composed on either public benchmark.** Neither has a seam the graph tools
+  are for: no unknown fan-out, no human signature, no pause across a restart. The ordinary
+  loop is the default, and it stayed that way.
+- **A graph is a seam tax.** In the 12-topic case the loop is still cheapest; the graph buys
+  an explicit, resumable seam at a token cost. Reach for one when that seam is the work.
 
 ## Threats to validity
 
-One run per cell, one model, one host, two small headless tasks plus one Web case. The
-official and plugin profiles differ in system prompt/tool surface by construction; that is
-the intervention. Small-task variance is large: a repeated ordinary-loop cell moved by
-15–50K tokens and several seconds. The forced graph arms include recovery from the earlier
-1.5.0 manual. Token accounting includes cache reads and may undercount graph-internal
-model calls. The 12-topic case is a single Web session. Treat the table as a decision aid,
-not a statistical claim.
+One run per cell, one model, one host. LiveCodeBench is 30 AtCoder problems judged in
+Python; SciCode is chained sub-steps where an early failure cascades; the case study is one
+Web session. Three LiveCodeBench cells were re-run after a budget change. Concurrency in the
+SciCode arm (five chains at once) may have added contention. Token accounting differs by
+harness and includes cache reads. Treat every difference of one or two tasks as noise.
 
-## Reproduce
+## Data and method
 
-```sh
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs fanout official
-DSH_ROOT=/Users/zhinan/deepseek-harness node bench/run.mjs fanout coarse
-```
-
-The 12-topic case is the `research-brief` gallery graph, run in the `lgtest` Web profile;
-[the demo video](../media/dsh-langgraph-demo.webm) is a recording of that completed
-session. The gallery page is [`gallery/index.html`](../gallery/index.html).
+- LiveCodeBench: `livecodebench/code_generation_lite`, file `test6.jsonl`, 30 problems
+  chosen by a fixed seed; grading is the benchmark's private tests.
+- SciCode: `SciCode1/SciCode` problems plus the official numeric targets
+  (`test_data.h5`), graded with the authors' assertions.
+- The harness used for both arms is kept outside this repository; the numbers above are
+  produced by running the same task text, model and judge through each harness.
