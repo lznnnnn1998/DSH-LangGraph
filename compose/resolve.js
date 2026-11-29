@@ -86,7 +86,11 @@ export function createResolver({ registry, getStore, cache = new Map() }) {
       ...(typeof spec.description === 'string' ? { description: spec.description } : {}),
       input: inputSchemaOf(spec),
       build: api => buildSpecGraph(api, spec),
-      maxSteps: Number.isInteger(spec.maxSteps) ? spec.maxSteps : LIMITS.defaultMaxSteps,
+      // The spec may declare a cycle budget; when it does not, the run's
+      // circuit breaker applies instead of a fixed small number. A graph with
+      // an agent node spends steps one tool call at a time, so a hard 25 would
+      // kill legitimate work.
+      ...(Number.isInteger(spec.maxSteps) ? { maxSteps: spec.maxSteps } : {}),
       // v1 applies the strictest map cap as the run's global LangGraph cap.
       ...(mapLimits.length === 0 ? {} : { maxConcurrency: Math.min(...mapLimits) }),
       ...(Array.isArray(spec.output) ? { output: spec.output } : {}),

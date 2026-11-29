@@ -51,7 +51,7 @@ test('registered graphs win, specs resolve for their owner, and entries cache', 
   const entry = await resolveEntry(saved.id, 'session-1')
   assert.equal(entry.composed, true)
   assert.equal(entry.name, 'composed')
-  assert.equal(entry.maxSteps, 25)
+  assert.equal(entry.maxSteps, undefined, 'an undeclared budget falls to the run circuit breaker')
   assert.equal(entry.input.additionalProperties, false)
   assert.deepEqual(entry.input.properties.text, { type: 'string', default: '' })
   assert.equal(reads, 1)

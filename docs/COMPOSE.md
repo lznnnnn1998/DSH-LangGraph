@@ -290,7 +290,8 @@ read, or delete it. The Web panel's owner-only topology route may inspect any sp
 ## Running, failure, and recovery
 
 `langgraph_run` accepts a registered id or a composed id. A composed run carries the
-spec's `maxSteps` (default 25) and map concurrency cap. Threads, interrupts, background
+spec's declared `maxSteps` (when absent, the run's circuit breaker applies) and map
+concurrency cap. Threads, interrupts, background
 jobs, time travel, topology, and traces work exactly as for registered graphs.
 
 ### Failure result
@@ -356,7 +357,7 @@ actions should be idempotent or guarded by a `gate`.
 | edges | 128 |
 | state fields | 64 |
 | spec JSON | 256 KiB |
-| `maxSteps` | 1–200 (default 25) |
+| `maxSteps` | 1–200; a declared cycle budget, not a task budget. Absent means the run's circuit breaker (default 200) applies |
 | map `maxItems` | 1–100 (default 50) |
 | map `maxConcurrency` | 1–16 (default 8) |
 | specs per session | 64 |
@@ -382,3 +383,9 @@ actions should be idempotent or guarded by a `gate`.
 - `ask-subagent` — child session.
 - `map-report` — map, append, join.
 - `parallel` — static fan-out and a join.
+
+The registered equivalents in `graphs/` cover the same shapes without a spec:
+`code-verify` (a bounded repair loop), `think-build-check` (think, then build, then
+repair), `cross-check` (a slow reference and a scrambler as the judge), `multi-draft`
+(fresh attempts, tests decide), `gate-write` (draft, approve, write), and
+`fanout-extract` (`Send` per file, one row each, one table).

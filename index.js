@@ -57,7 +57,12 @@ export const inject = ['tools']
 const RUN_TOOL = 'langgraph_run'
 const THREADS_TOOL = 'langgraph_threads'
 const COMPOSE_TOOL = 'langgraph_compose'
-const DEFAULT_RECURSION_LIMIT = 25
+// A circuit breaker, not a task budget. LangGraph shares one recursionLimit
+// across the whole call chain, so a ReAct agent inside a node spends it one
+// tool call at a time; at 25 a hard task dies mid-node. The real bounds on work
+// are wall clock and the graph's own counters (rounds, attempts); this only
+// stops a runaway cycle.
+const DEFAULT_RECURSION_LIMIT = 200
 let callSeq = 0
 
 /** Tail of the in-process queue for each thread id. */
@@ -173,14 +178,18 @@ export function renderGraphPrompt(registry, ready) {
   const intro = 'LangGraph graphs are named graphs run by `langgraph_run`. A graph is either '
     + 'profile-registered or composed with `langgraph_compose` for this session. '
     + 'They are not the `workflow` tool (`workflow` runs an ad-hoc JavaScript fan-out script).'
+  // The cost ordering and the seam test belong in one paragraph of prose. A
+  // bulleted ladder here reads as procedure, repeats the registry list, and
+  // crowds out judgement; the law behind `describe` is where hard rules live.
+  const judgement = 'Most work is cheapest in the ordinary loop, and for a single file, one command or '
+    + 'a few calls that is the right answer. A registered graph earns its keep when its description '
+    + 'matches and the work has a seam: it must survive a turn, fan out over a set you cannot name in '
+    + 'advance, wait for a person, or retry until a command passes — and running it beats re-deriving '
+    + 'its steps by hand. Compose only when the seam is this task\'s own and no registered graph covers '
+    + 'it: a composed graph is a contract about what must stay true between those moments, so start from '
+    + 'the ledger and the seams rather than the boxes, and keep it coarse — open-ended work belongs in '
+    + 'an agent\'s brief.'
   const composeGuidance = [
-    'Compose when the work has seams that should not be re-decided every turn: it must survive across '
-      + 'turns, fan out and aggregate, pause for a human, or retry at a boundary. A composed graph is a '
-      + 'contract: state is the ledger between seams, nodes are roles, edges are handoffs. Otherwise stay '
-      + 'in the ordinary loop; prefer a registered graph when one matches.',
-    'Start from the ledger and the seams, not the boxes. Keep the graph coarse: put open-ended work in '
-      + 'an `agent` node and let its brief carry the detail; use a smaller node only when that step is '
-      + 'itself the contract. Put "how" in the brief and "what/when" in the edges.',
     'Before the first compose, call `langgraph_compose({ action: "describe" })`: read its guide first '
       + 'for the method, then its law as the normative contract. The reference and archetype examples '
       + 'follow. The compiler is deterministic and never uses a model to translate the IR.',
@@ -198,7 +207,7 @@ export function renderGraphPrompt(registry, ready) {
     + 'Use `langgraph_threads` to list, inspect, time-travel, or delete threads, or read a graph\'s topology.'
   const discovery = 'Call it with no `graph` to list the registered graphs, composed graphs, and their input schemas.'
   if (!ready) {
-    return [intro, ...composeGuidance, threadGuidance, discovery].join('\n\n')
+    return [intro, judgement, ...composeGuidance, threadGuidance, discovery].join('\n\n')
   }
   const available = [...registry.values()]
     .filter(entry => entry.error === undefined)
@@ -206,6 +215,7 @@ export function renderGraphPrompt(registry, ready) {
   if (available.length === 0) {
     return [
       intro,
+      judgement,
       ...composeGuidance,
       threadGuidance,
       'No graph is registered yet; call it with no `graph` to re-check, or compose one with `langgraph_compose`.',
@@ -222,12 +232,7 @@ export function renderGraphPrompt(registry, ready) {
   }
   return [
     intro,
-    'Use `langgraph_run` when:\n'
-      + '- the user names one of the graph ids below;\n'
-      + '- a registered graph\'s description matches the requested output; use that graph instead of '
-      + 'hand-rolling its steps with bash, subagent, or ad-hoc calls;\n'
-      + '- the task needs a durable LangGraph thread, a background run (a DSH job), checkpoint '
-      + 'history or replay, a Trajectory sub-call record, or the graph description says it interrupts.',
+    judgement,
     ...composeGuidance,
     threadGuidance,
     `Registered graphs:\n${lines.join('\n')}`,
@@ -482,7 +487,15 @@ export function apply(ctx, config) {
           const id = source.id ?? module.id
           if (typeof id !== 'string' || id === '') throw new Error('graph module must export a string `id`')
           if (typeof module.build !== 'function') throw new Error('graph module must export `build(api)`')
-          registry.set(id, { id, description: module.description, input: module.input, build: module.build })
+          registry.set(id, {
+            id,
+            description: module.description,
+            input: module.input,
+            build: module.build,
+            // A graph may declare its own circuit-breaker budget; the run tool
+            // and the caller can still override it.
+            ...(Number.isInteger(module.maxSteps) ? { maxSteps: module.maxSteps } : {}),
+          })
         } catch (error) {
           registry.set(source.id ?? source.module, { id: source.id ?? source.module, error })
         }

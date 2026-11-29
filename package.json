@@ -46,7 +46,11 @@
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
-    "bench",
+    "bench/README.md",
+    "bench/run.mjs",
+    "bench/results-harness.json",
+    "bench/demo-video.mjs",
+    "bench/make-gif.mjs",
     "media/dsh-langgraph-demo.webm"
   ],
   "engines": {

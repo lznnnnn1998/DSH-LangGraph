@@ -407,7 +407,7 @@ An interrupt gate:
 | key | meaning |
 |---|---|
 | `graphs` | extra `{ id, module }` entries; `module` is relative to the package or absolute |
-| `recursionLimit` | default LangGraph superstep bound per run (default 25) |
+| `recursionLimit` | circuit breaker for a runaway run (default 200; a graph may declare `maxSteps`, a run may override) |
 | `model` | `{ provider, model, reasoningEffort }` used by `helpers.callModel`; defaults to the profile's selection |
 | `trace` | log node/tool/model activity as Trajectory sub-calls (default `true`; `false` disables it) |
 | `prompt` | register the model-facing system-prompt guidance with the graph list (default `true`) |
@@ -473,11 +473,19 @@ Long-term memories live in `langgraph_store` (table `items`).
 - A subagent child has its own Session and tool scope. Its own tool/model activity is not in
   the parent graph's model context; it may message the parent through tools the profile grants
   (`send_message`), and it remains in the parent's subagent catalog after disposal.
-- Seven example graphs ship in `graphs/`: `scan-report` (tool only), `typed-report`
+- Fourteen example graphs ship in `graphs/`: `scan-report` (tool only), `typed-report`
   (TypeScript, tool only), `ask-workspace` (tool plus one model call), `ask-tools`
   (LangGraph's prebuilt ReAct agent over DSH tools and the DSH model), `ask-subagent`
   (caller-delivered DSH child), `ask-user` (native question UI), and `approval-gate`
-  (an `interrupt()` that waits for a decision before it scans).
+  (an `interrupt()` that waits for a decision before it scans). Seven general shapes
+  cover most real work: `code-verify` (write, run a test command, retry with the failure
+  until a bounded budget runs out), `think-build-check` (a note on the input and the
+  approach before the first edit, then the same repair loop), `cross-check` (a slow
+  reference and a scrambler, with an independent solution repaired until the two agree),
+  `multi-draft` (fresh attempts blind to each other, the first passing one kept),
+  `science-step` (derive the limits, write an honest check, implement, repair), `gate-write`
+  (draft a file, pause for approval, write only on an explicit yes), and `fanout-extract`
+  (a `Send` per glob match, one JSON row per file, one markdown table).
 - LangGraph only accepts tools that are LangChain Runnables, so `helpers.tools()` builds
   real `tool()` instances with a zod schema converted from the DSH tool's JSON schema; the
   original JSON schema is what the chat model sends to the provider.

@@ -18,3 +18,12 @@ preview/
 
 media/raw/
 bench/results-harness.err
+
+# Downloaded benchmark data and per-run workspaces
+bench/lcb/data/
+bench/lcb/work/
+bench/scicode/data/
+bench/scicode/work/
+bench/swe/data/
+bench/swe/work/
+bench/swe/repos/
