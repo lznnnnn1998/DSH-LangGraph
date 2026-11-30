@@ -18,11 +18,11 @@ preview/
 
 media/raw/
 
-# Downloaded benchmark data and per-run workspaces
-bench/lcb/data/
-bench/lcb/work/
-bench/scicode/data/
-bench/scicode/work/
-bench/swe/data/
-bench/swe/work/
-bench/swe/repos/
+# Benchmark harness: kept outside the repository, not part of the package.
+bench/lcb/
+bench/lib/
+bench/scicode/
+bench/swe/
+
+# Local demo inputs for the case study.
+.lg-big/

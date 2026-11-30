@@ -29,6 +29,7 @@ test('registers the graph guidance before subagents, not in the workflow band', 
   const run = ctx.tools.get('langgraph_run')
   assert.match(run.description, /`workflow` tool/)
   assert.match(run.description, /DSH Sessions/)
+  assert.match(run.parameters.properties.graph.description, /composed/)
   assert.match(run.parameters.properties.thread.description, /DSH Session id/)
   const threads = ctx.tools.get('langgraph_threads')
   assert.match(threads.description, /DSH Session/)
@@ -40,6 +41,7 @@ test('registers the graph guidance before subagents, not in the workflow band', 
   assert.ok(compose.parameters.properties.from)
   assert.ok(compose.parameters.properties.thread)
   assert.deepEqual(compose.parameters.properties.action.enum, ['describe', 'validate', 'compose', 'list', 'get', 'delete', 'fork'])
+  assert.match(compose.parameters.properties.action.description, /fork/)
   ctx.dispose()
 })
 

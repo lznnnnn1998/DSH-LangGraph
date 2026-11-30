@@ -56,10 +56,14 @@ export function inputSchemaOf(spec) {
  * @param {Map<string, object>} options.registry - registered graph entries.
  * @param {() => Promise<object | undefined> | object | undefined} options.getStore - the spec store.
  * @param {Map<string, object>} [options.cache] - owner-qualified entry cache.
- * @returns {(id: string, sessionId: string | undefined, options?: { allSessions?: boolean }) => Promise<object | undefined>} the resolver.
+ * @returns {((id: string, sessionId: string | undefined, options?: { allSessions?: boolean }) => Promise<object | undefined>) & { invalidate: (id: string) => void }} the resolver.
  */
 export function createResolver({ registry, getStore, cache = new Map() }) {
-  return async function resolveEntry(id, sessionId, options = {}) {
+  /**
+   * Resolve one id to a registered entry or an owned composed spec.
+   * @type {((id: string, sessionId: string | undefined, options?: { allSessions?: boolean }) => Promise<object | undefined>) & { invalidate: (id: string) => void }}
+   */
+  const resolveEntry = async function resolveEntry(id, sessionId, options = {}) {
     const registered = registry.get(id)
     if (registered !== undefined) return registered
     if (!isSpecId(id)) return undefined
@@ -98,4 +102,19 @@ export function createResolver({ registry, getStore, cache = new Map() }) {
     cache.set(cacheKey, entry)
     return entry
   }
+
+  /**
+   * Drop every cached entry for one composed id, across owners and the
+   * all-sessions view. Called after a spec is deleted so a cached entry cannot
+   * keep a deleted graph runnable.
+   * @param {string} id - composed graph id.
+   */
+  resolveEntry.invalidate = id => {
+    const suffix = `\u0000${id}`
+    for (const key of [...cache.keys()]) {
+      if (key.endsWith(suffix)) cache.delete(key)
+    }
+  }
+
+  return resolveEntry
 }

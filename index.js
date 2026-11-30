@@ -956,6 +956,7 @@ export function apply(ctx, config) {
     getSessionId: exec => exec?.agent?.id,
     getCwd: exec => exec?.agent?.cwd ?? exec?.cwd,
     readStateOf: readComposedState,
+    forgetResolved: id => resolveEntry.invalidate(id),
   })
 
   /** Bound one background job's model-facing result text. */
@@ -1551,7 +1552,7 @@ export function apply(ctx, config) {
     parameters: {
       type: 'object',
       properties: {
-        graph: { type: 'string', description: 'Registered graph id; omit to list graphs and input schemas.' },
+        graph: { type: 'string', description: 'Registered or composed graph id; omit to list graphs and input schemas.' },
         input: { type: 'object', description: 'Initial graph state, as a JSON object.', additionalProperties: true },
         thread: { type: 'string', description: 'LangGraph thread to continue; omit to start a new durable thread. Not a DSH Session id.' },
         checkpoint: {
@@ -1624,7 +1625,7 @@ export function apply(ctx, config) {
         action: {
           type: 'string',
           enum: [...COMPOSE_ACTIONS],
-          description: 'describe, validate, compose, list, get, or delete.',
+          description: 'describe, validate, compose, list, get, delete, or fork.',
         },
         spec: {
           type: 'object',

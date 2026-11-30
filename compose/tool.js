@@ -90,7 +90,7 @@ const MAP_GATE_WRITE_EXAMPLE = Object.freeze({
       id: 'write',
       do: 'tool',
       tool: 'write',
-      args: { file_path: '.lg-big/summary.md', content: { $state: 'summary' } },
+      args: { file_path: 'summary.md', content: { $state: 'summary' } },
       out: {},
     },
   ],
@@ -488,6 +488,7 @@ export function createComposeTool(deps) {
     getSessionId = () => undefined,
     getCwd = () => undefined,
     readStateOf,
+    forgetResolved = () => {},
   } = deps
 
   function sessionOf(exec) {
@@ -571,6 +572,9 @@ export function createComposeTool(deps) {
     if (!result.deleted) {
       return { error: result.reason === 'owner' ? `graph "${id}" belongs to another session` : `no composed graph "${id}" in this session` }
     }
+    // The resolver caches immutable entries per owner; drop them so a deleted
+    // id cannot be run from cache until the Host restarts.
+    forgetResolved(id)
     return { deleted: id, threadsDeleted: threads.length }
   }
 

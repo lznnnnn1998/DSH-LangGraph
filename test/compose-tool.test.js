@@ -64,6 +64,7 @@ test('describes the IR without touching storage', async () => {
   assert.ok(result.examples['map-gate-write'].nodes.some(node => node.do === 'gate'))
   assert.ok(result.examples['map-extract'])
   assert.ok(result.examples['map-extract'].nodes.some(node => node.do === 'map' && node.body?.do === 'model'))
+  assert.doesNotMatch(JSON.stringify(result.examples), /\.lg-big/)
   const simpleExample = validateSpec(result.examples['scan-and-decide'], { tools: ['glob'] })
   assert.equal(simpleExample.ok, true, JSON.stringify(simpleExample.errors))
   const fullExample = validateSpec(result.examples['map-gate-write'], { tools: ['glob', 'read', 'write'] })
@@ -126,6 +127,25 @@ test('composes, lists, gets and deletes a session-owned graph', async () => {
   const deleted = await compose.execute({ action: 'delete', graph: composed.graph }, exec('session-1'))
   assert.deepEqual(deleted, { deleted: composed.graph, threadsDeleted: 0 })
   assert.deepEqual((await compose.execute({ action: 'list' }, exec('session-1'))).graphs, [])
+  ctx.dispose()
+})
+
+test('a deleted composed graph cannot be run from the resolver cache', async () => {
+  const { ctx, compose, run } = setup()
+  const composed = await compose.execute({ action: 'compose', spec: minimal('cached') }, exec('session-1'))
+
+  const first = await run.execute({ graph: composed.graph }, exec('session-1'))
+  assert.equal(first.status, 'completed')
+
+  const deleted = await compose.execute({
+    action: 'delete',
+    graph: composed.graph,
+    delete_threads: true,
+  }, exec('session-1'))
+  assert.equal(deleted.deleted, composed.graph)
+
+  const after = await run.execute({ graph: composed.graph }, exec('session-1'))
+  assert.match(after.error, /unknown or not owned composed graph/)
   ctx.dispose()
 })
 
