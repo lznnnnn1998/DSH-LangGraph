@@ -47,7 +47,7 @@ use it because:
 
 ## Trigger policy
 
-The section states one policy, in the same words the model sees:
+The section states the policy in prose:
 
 1. **Name** — the user names a registered graph id or a composed `lg_adhoc_…` id.
 2. **Match** — a registered graph's description matches the **requested output**, not merely

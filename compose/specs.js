@@ -2,10 +2,11 @@
  * Immutable, session-owned graph specs in the `langgraph_specs` domain.
  *
  * A composed graph is identified by a content hash of its normalized IR, so the
- * same spec is idempotent and any edit produces a new id. Specs are never
- * mutated: a changed graph is a new spec and a new thread, which keeps recovery
- * auditable. Without a `storageDomain` a process-local store keeps the same API;
- * those specs end with the Host process.
+ * same spec is idempotent for one owner and any edit produces a new id. A second
+ * session composing the same content gets a session-scoped id instead of the
+ * first owner's record. Specs are never mutated: a changed graph is a new spec
+ * and a new thread, which keeps recovery auditable. Without a `storageDomain` a
+ * process-local store keeps the same API; those specs end with the Host process.
  */
 
 import { createHash } from 'node:crypto'
@@ -111,11 +112,11 @@ export class SpecStore {
   }
 
   /**
-   * Save one spec. The same content is idempotent for its owner; an id owned by
-   * another session is a conflict, because the table key is the content id.
+   * Save one spec. The same content is idempotent for its owner; a second
+   * session composing it receives a deterministic session-scoped id.
    * @param {object} spec - a validated GraphSpec.
    * @param {{ sessionId?: string, source?: unknown }} [options] - owner and audit source.
-   * @returns {Promise<{ id: string, created: boolean }>} the content id.
+   * @returns {Promise<{ id: string, created: boolean }>} the content id or session-scoped id.
    */
   async save(spec, options = {}) {
     assertSpec(spec)
