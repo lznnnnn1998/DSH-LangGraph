@@ -22,6 +22,7 @@
     "./client": {
       "default": "./lib/client.js"
     },
+    "./schema/*": "./schema/*",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },

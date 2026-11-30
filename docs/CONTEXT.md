@@ -49,9 +49,10 @@ use it because:
 
 The section states one policy, in the same words the model sees:
 
-1. **Name** — the user names one of the registered graph ids.
-2. **Match** — a graph's description matches the **requested output**, not merely the
-   same files or tools. `scan-report` matches “is this a lot?”; an exact file count is a
+1. **Name** — the user names a registered graph id or a composed `lg_adhoc_…` id.
+2. **Match** — a registered graph's description matches the **requested output**, not merely
+   the same files or tools; a composed spec has no registry description, so it is selected by
+   name, by the user, or by the session's own spec list. `scan-report` matches “is this a lot?”; an exact file count is a
    glob/bash task, so the graph is not a match even though it also counts.
 3. **Property** — the task needs a durable thread, a background run (DSH job),
    checkpoint history or replay, a Trajectory sub-call record, or a graph that interrupts.
@@ -75,9 +76,10 @@ rule for future edits.
 ## Leaving the shape open
 
 The prompt does not prescribe a decision tree or concrete examples. It states the
-boundaries and the available moves:
+boundaries and the available moves; `describe` examples are opt-in:
 
 - a graph that is already registered and whose output matches → `langgraph_run`;
+- a composed spec in this session that still fits → `langgraph_run` with its `lg_adhoc_…` id;
 - a one-off task, or a task whose shape is still unclear → ordinary DSH tools;
 - an ad-hoc fan-out whose shape is generated for this run → `workflow`;
 - a shape worth a durable, inspectable graph → `langgraph_compose` with a JSON spec;

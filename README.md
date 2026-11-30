@@ -47,8 +47,9 @@ the JSON spec is data.
 
 In a DSH session:
 
-> Read the 12 files under `topics/`, extract one Topic/Claim/Risk row per file, show me the
-> outline, and wait for my approval before writing `brief.md`.
+> Read the 12 text files under `topics/` (or point me at any directory of 12 files),
+> extract one Topic/Claim/Risk row per file, show me the outline, and wait for my approval
+> before writing `brief.md`.
 
 The model composes a graph with `langgraph_compose`, or runs a registered one. Either way
 the run is a **durable thread**: the gate returns `status: "interrupted"`, the human
@@ -81,8 +82,19 @@ answers, and the same thread resumes. Six copyable specs live in the
 | [Data extract](gallery/specs/data-extract.lg.json) | one JSON record per file, one JSON array | no |
 | [Approval plan](gallery/specs/approval-plan.lg.json) | plan with tools, approve, execute, write | yes |
 
-Open the [visual gallery](https://lznnnnn1998.github.io/DSH-LangGraph/gallery/) for prompts,
-or load a spec with `langgraph_compose({ action: "compose", path: "gallery/specs/…" })`.
+Open the [visual gallery](https://lznnnnn1998.github.io/DSH-LangGraph/gallery/) for prompts.
+`path` is relative to the session workspace: copy a spec there first, or pass its JSON as
+`spec`.
+
+```sh
+cp node_modules/@lzn1998/dsh-langgraph/gallery/specs/research-brief.lg.json ./research-brief.lg.json
+```
+
+```js
+langgraph_compose({ action: "compose", path: "research-brief.lg.json" })
+```
+
+In a checkout, the same command works with `path: "gallery/specs/research-brief.lg.json"`.
 
 ## When not to use one
 
@@ -92,15 +104,16 @@ belongs in the ordinary loop. A graph is a seam tax, not a token discount.
 ## How the model is taught
 
 `langgraph_compose({ action: "describe" })` returns, on demand: a prose **guide** (method),
-a numbered **law** (MUST/MUST NOT), a **reference** and **archetype examples**. The compiler
+a numbered **law** (MUST/MUST NOT) and a **reference**; archetype examples are returned only when you ask for them. The compiler
 is deterministic; validation checks tool visibility and each tool's own argument schema
 before a run. The IR ships as a JSON Schema, so a spec can carry `$schema` and an editor
 completes it: [`schema/graphspec.schema.json`](schema/graphspec.schema.json).
 
 ## Reference
 
-- `langgraph_run` — `graph`, `input`, `thread`, `resume`, `maxSteps`, `run_in_background`;
-  no `graph` lists. A background run returns a DSH job id (`job_output`, `job_kill`).
+- `langgraph_run` — `graph`, `input`, `thread`, `checkpoint`, `resume`, `maxSteps`,
+  `run_in_background`; no `graph` lists. A background run returns a DSH job id
+  (`job_output`, `job_kill`).
 - `langgraph_threads` — `list` | `state` | `history` | `edit` | `topology` | `delete`.
 - `langgraph_compose` — `describe` | `validate` | `compose` | `list` | `get` | `delete` |
   `fork`; specs are content-addressed, session-owned, immutable and capped.

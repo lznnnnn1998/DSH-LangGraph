@@ -190,18 +190,16 @@ export function renderGraphPrompt(registry, ready) {
     + 'the ledger and the seams rather than the boxes, and keep it coarse — open-ended work belongs in '
     + 'an agent\'s brief.'
   const composeGuidance = [
-    'Before the first compose, call `langgraph_compose({ action: "describe" })`: read its guide first '
-      + 'for the method, then its law as the normative contract. The reference and archetype examples '
-      + 'follow. The compiler is deterministic and never uses a model to translate the IR.',
+    'Before the first compose, call `langgraph_compose({ action: "describe" })`: read its guide for '
+      + 'the method, then its law as the normative contract. Ask for archetype examples only if you '
+      + 'need a starting shape; the guide, law and reference are the contract. The compiler is '
+      + 'deterministic and never uses a model to translate the IR.',
     'A composed graph is an immutable session-owned spec, not a file and not a DSH Session; change it '
       + 'by composing a new spec. It does not appear in the registered list: call '
       + '`langgraph_compose({ action: "list" })` or `langgraph_run` with no graph. Use ordinary DSH tools '
       + 'for one-off or still-unclear work; a shape worth reusing belongs in a profile graph module.',
-    'When a composed run fails, read the `status: "failed"` result: `failedScc`, `upstream`, '
-      + '`downstream`, `pending`, and `lastSupersteps` name the boundary and the state. Retry a transient '
-      + 'error with the same thread; fix a bad state with `langgraph_threads edit` and replay; for a graph '
-      + 'bug, call `langgraph_compose({ action: "fork", graph, from: failedNode })`, edit the returned '
-      + 'spec, compose it, and run it with the current state.',
+    'If a composed run fails, its structured result carries the recovery hint; follow that or inspect '
+      + 'the graph rather than guessing.',
   ]
   const threadGuidance = 'A LangGraph thread is a durable checkpoint chain for one graph run, not a DSH Session. '
     + 'Use `langgraph_threads` to list, inspect, time-travel, or delete threads, or read a graph\'s topology.'
@@ -1655,6 +1653,10 @@ export function apply(ctx, config) {
         delete_threads: {
           type: 'boolean',
           description: 'Delete the graph\'s threads with it; otherwise delete refuses while threads exist.',
+        },
+        examples: {
+          type: 'boolean',
+          description: 'Describe: include the archetype example specs; off by default.',
         },
       },
       required: ['action'],

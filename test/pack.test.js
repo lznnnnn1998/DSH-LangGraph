@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -58,6 +59,12 @@ test('the package carries the files the README promises', () => {
     'bench/README.md',
   ]
   for (const path of required) assert.ok(paths.includes(path), `missing from the tarball: ${path}`)
+})
+
+test('the published schema is reachable through the package exports', () => {
+  const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  assert.equal(manifest.exports['./schema/*'], './schema/*')
+  assert.ok(paths.includes('schema/graphspec.schema.json'))
 })
 
 test('the tarball stays small enough to install without thinking', () => {

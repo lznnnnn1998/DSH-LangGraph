@@ -327,11 +327,13 @@ function irTopology(spec) {
 }
 
 /** The on-demand IR manual. */
-function describe() {
-  return {
+function describe(options = {}) {
+  const manual = {
     ir: IR_VERSION,
     guide: GUIDE,
     law: LAW,
+    examplesAvailable: true,
+    examplesHint: 'Pass `examples: true` to describe when you want archetype specs; they are starting shapes, not templates.',
     reference: {
       topLevel: {
         ir: IR_VERSION,
@@ -416,12 +418,15 @@ function describe() {
       guards: GUARD_OPS,
       limits: LIMITS,
     },
-    examples: {
+  }
+  if (options?.examples === true) {
+    manual.examples = {
       'scan-and-decide': EXAMPLE,
       'map-gate-write': MAP_GATE_WRITE_EXAMPLE,
       'map-extract': MAP_EXTRACT_EXAMPLE,
-    },
+    }
   }
+  return manual
 }
 
 /**
@@ -647,7 +652,7 @@ export function createComposeTool(deps) {
 
   return async function composeGraph(args, exec) {
     const action = typeof args?.action === 'string' ? args.action.trim() : ''
-    if (action === 'describe') return describe()
+    if (action === 'describe') return describe(args)
     if (!COMPOSE_ACTIONS.includes(action)) {
       return { error: `unknown action "${action || '(missing)'}"; expected ${COMPOSE_ACTIONS.join(', ')}` }
     }

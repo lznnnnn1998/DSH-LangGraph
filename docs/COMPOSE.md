@@ -18,7 +18,7 @@ The division of labour is deliberate:
 
 The model-facing `describe` reply separates a prose **guide** (why and how to think) from
 a normative **law** (numbered MUST/MUST NOT rules), then gives the vocabulary reference
-and archetype examples. The guide is written to be read as a mentor; the law is written
+and, when asked, archetype examples. The guide is written to be read as a mentor; the law is written
 to be obeyed as a contract. In one paragraph: a graph is a contract about seams; the state is the ledger
 that survives a seam, a node is a role that files one result, an edge is a handoff, a map
 is one role repeated over a list, a gate is a signature, and a transform is the form a
@@ -28,7 +28,7 @@ reducers are its rules — a json field with default `[]` and `append` collects 
 per item, while `merge` shallow-merges one object and does not concatenate arrays. Tool
 args pass through unchanged, a gate resumes with the raw answer, and a compiler rejection
 is a disagreement between the ledger and the contract, not a reason to read the compiler.
-The reference below is the exact vocabulary; the examples are archetypes, not templates.
+The reference below is the exact vocabulary; the examples, when requested, are archetypes, not templates.
 
 ## When to compose, and when not to
 
@@ -53,7 +53,8 @@ block; use them to merge steps into an `agent` node.
 ## Lifecycle
 
 ```
-langgraph_compose({ action: "describe" })         # guide + law + reference + examples
+langgraph_compose({ action: "describe" })         # guide + law + reference
+langgraph_compose({ action: "describe", examples: true })  # + archetypes
 langgraph_compose({ action: "validate", spec })   # no store, no run
 langgraph_compose({ action: "compose", spec })    # store, return the id + topology
 langgraph_run({ graph: "lg_adhoc_..." })           # compile and execute
@@ -257,7 +258,7 @@ parent field named `item` or `index` is shadowed inside the body.
 
 | Action | Behaviour |
 |---|---|
-| `describe` | The prose guide, the normative law, the vocabulary reference and archetype examples. On demand, so it costs no prompt tokens. |
+| `describe` | The prose guide, the normative law and the vocabulary reference; archetype examples are opt-in via `examples: true`. On demand, so it costs no prompt tokens. |
 | `validate` | Parse and check; returns `{ ok, errors, warnings, topology }`; stores nothing. |
 | `compose` | Validate, build once to prove the spec compiles, store, and return `{ graph, name, input, topology, warnings, created }`. The topology is IR-level; `langgraph_threads({ action: "topology" })` returns the compiled nodes, including the hidden map fanout/join. |
 | `list` | This session's specs with thread counts. |

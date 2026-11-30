@@ -20,14 +20,22 @@ for a decision that should not be re-decided by a model. They are not a node cat
 
 ## Run one
 
-The spec is loaded from the session workspace. Validate first; `compose` stores an
-immutable, session-owned graph; `run` starts a durable thread.
+The spec is loaded from the session workspace. If you are reading this from the package
+rather than a checkout, copy the file into the workspace first (or pass its JSON as
+`spec`). Validate first; `compose` stores an immutable, session-owned graph; `run` starts
+a durable thread.
+
+```sh
+cp node_modules/@lzn1998/dsh-langgraph/gallery/specs/research-brief.lg.json ./research-brief.lg.json
+```
 
 ```js
-langgraph_compose({ action: "validate", path: "gallery/specs/research-brief.lg.json" })
-langgraph_compose({ action: "compose",  path: "gallery/specs/research-brief.lg.json" })
+langgraph_compose({ action: "validate", path: "research-brief.lg.json" })
+langgraph_compose({ action: "compose",  path: "research-brief.lg.json" })
 langgraph_run({ graph: "lg_adhoc_…", input: { pattern: "topics/*.txt" } })
 ```
+
+In a checkout, use `path: "gallery/specs/research-brief.lg.json"` instead.
 
 A gate returns `status: "interrupted"`. Read the outline from the thread state, ask the
 human, then resume the same thread with the raw answer:
