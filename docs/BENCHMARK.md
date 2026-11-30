@@ -1,6 +1,6 @@
 # Benchmarking dsh-langgraph
 
-**Date:** 2026-11-30 · **Plugin:** 1.6.1 · **DSH:** local `deepseek-harness` checkout ·
+**Date:** 2026-11-30 · **Plugin:** 1.6.1 snapshot (before the 1.7.0 changes) · **DSH:** local `deepseek-harness` checkout ·
 **Model:** DeepSeek-V4.1-Flash (`deepseek-flash`) on every harness · **Host:** one macOS
 machine.
 
