@@ -116,7 +116,8 @@ completes it: [`schema/graphspec.schema.json`](schema/graphspec.schema.json).
   (`job_output`, `job_kill`).
 - `langgraph_threads` — `list` | `state` | `history` | `edit` | `topology` | `delete`.
 - `langgraph_compose` — `describe` | `validate` | `compose` | `list` | `get` | `delete` |
-  `fork`; specs are content-addressed, session-owned, immutable and capped.
+  `fork`; specs are immutable and session-owned; the first owner keeps the content id,
+  and another session composing the same content gets a session-scoped id.
 - Registry: `graphs/*.js` (and `.ts` on Node 24.22+) plus `config.graphs`.
 - Helpers: `callTool`, `askUser`, `subagent`, `callModel`, `chatModel`, `tools`,
   `createReactAgent`, `store`.

@@ -175,6 +175,25 @@ test('enforces ownership for get, list and delete', async () => {
   ctx.dispose()
 })
 
+test('two sessions can compose the same content independently', async () => {
+  const { ctx, compose, run } = setup()
+  const spec = minimal('shared')
+  const one = await compose.execute({ action: 'compose', spec }, exec('session-1'))
+  const two = await compose.execute({ action: 'compose', spec }, exec('session-2'))
+  assert.equal(one.ok, true)
+  assert.equal(two.ok, true)
+  assert.notEqual(one.graph, two.graph)
+
+  assert.equal((await run.execute({ graph: one.graph }, exec('session-1'))).status, 'completed')
+  assert.equal((await run.execute({ graph: two.graph }, exec('session-2'))).status, 'completed')
+
+  await compose.execute({ action: 'delete', graph: one.graph, delete_threads: true }, exec('session-1'))
+  assert.equal((await compose.execute({ action: 'list' }, exec('session-1'))).graphs.length, 0)
+  assert.equal((await compose.execute({ action: 'list' }, exec('session-2'))).graphs.length, 1)
+  assert.equal((await run.execute({ graph: two.graph }, exec('session-2'))).status, 'completed')
+  ctx.dispose()
+})
+
 test('requires a calling session for compose and list', async () => {
   const { ctx, compose } = setup()
   const composed = await compose.execute({ action: 'compose', spec: minimal('session') }, {})

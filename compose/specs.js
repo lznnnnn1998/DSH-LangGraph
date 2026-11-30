@@ -67,6 +67,20 @@ export function specId(spec) {
   return `${SPEC_PREFIX}${digest.slice(0, 24)}`
 }
 
+/**
+ * A session-scoped id for content already owned by another session. The first
+ * owner keeps the plain content id; a later session gets the same prefix and a
+ * deterministic id derived from its session and the content id, so both can
+ * compose the same gallery spec without either claiming the other's record.
+ * @param {string} contentId - the content id.
+ * @param {string | undefined} sessionId - the second owner.
+ * @returns {string} a session-scoped spec id.
+ */
+function sessionSpecId(contentId, sessionId) {
+  const digest = createHash('sha256').update(`${sessionId ?? ''}\u0000${contentId}`).digest('hex')
+  return `${SPEC_PREFIX}${digest.slice(0, 24)}`
+}
+
 /** Deep-copy a JSON value, so a caller cannot mutate a stored spec. */
 function clone(value) {
   return structuredClone(value)
@@ -105,9 +119,16 @@ export class SpecStore {
    */
   async save(spec, options = {}) {
     assertSpec(spec)
-    const id = specId(spec)
     const sessionId = options.sessionId ?? null
-    const existing = this.specs.get(id)
+    const contentId = specId(spec)
+    let id = contentId
+    let existing = this.specs.get(id)
+    if (existing !== undefined && (existing.sessionId ?? null) !== sessionId) {
+      // Content ids are shared by construction. A second session gets its own
+      // deterministic id instead of taking the first session's record.
+      id = sessionSpecId(contentId, sessionId)
+      existing = this.specs.get(id)
+    }
     if (existing !== undefined) {
       if ((existing.sessionId ?? null) !== sessionId) {
         throw new Error(`spec "${id}" belongs to another session`)

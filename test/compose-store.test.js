@@ -81,7 +81,7 @@ test('saves, reads, lists and deletes a durable spec', async () => {
   await close()
 })
 
-test('the same spec is idempotent, and another session cannot take its id', async () => {
+test('the same content is idempotent per owner and session-scoped for another', async () => {
   const store = createMemorySpecStore()
   const spec = minimal('same')
   const first = await store.save(spec, { sessionId: 'session-1' })
@@ -89,12 +89,13 @@ test('the same spec is idempotent, and another session cannot take its id', asyn
   assert.deepEqual(second, { id: first.id, created: false })
   assert.equal(store.count('session-1'), 1)
 
-  await assert.rejects(
-    store.save(spec, { sessionId: 'session-2' }),
-    /belongs to another session/,
-  )
-  assert.equal(store.count('session-2'), 0)
+  const other = await store.save(spec, { sessionId: 'session-2' })
+  assert.equal(other.created, true)
+  assert.notEqual(other.id, first.id, 'the second session gets its own id')
+  assert.equal(store.count('session-2'), 1)
+  assert.deepEqual(store.getSpec(other.id, 'session-2'), spec)
   assert.equal(store.getSpec(first.id, 'session-2'), undefined)
+  assert.deepEqual(store.getSpec(first.id, 'session-1'), spec)
 })
 
 test('lists newest first and honours the limit', async () => {

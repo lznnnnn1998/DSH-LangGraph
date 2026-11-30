@@ -282,11 +282,13 @@ a source; resuming a thread never re-reads it. Editing the file produces a new s
 
 ### Storage and ownership
 
-Specs live in the `langgraph_specs` storage domain, one record per content id, capped at
-64 per session. A record is `{ spec, source, sessionId, createdAt, compilerVersion }`.
+Specs live in the `langgraph_specs` storage domain, one record per owner and content id,
+capped at 64 per session. A record is `{ spec, source, sessionId, createdAt, compilerVersion }`.
 Without a storage domain the store is process-local, like the in-memory checkpoint
-fallback. A spec is owned by the session that composed it; another session cannot run,
-read, or delete it. The Web panel's owner-only topology route may inspect any spec.
+fallback. A spec is owned by the session that composed it; another session cannot run, read, or
+delete it. If another session composes identical content, it gets a deterministic
+session-scoped id while the first owner keeps the plain content id. The Web panel's
+owner-only topology route may inspect any spec.
 
 ## Running, failure, and recovery
 
