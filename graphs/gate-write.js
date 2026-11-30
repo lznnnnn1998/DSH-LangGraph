@@ -13,6 +13,9 @@ export const id = 'gate-write'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Draft a file from a brief, pause for approval, then write it; a rejection writes nothing.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['write']
+
 /** JSON Schema of the initial state, shown to the agent when it lists graphs. */
 export const input = {
   type: 'object',

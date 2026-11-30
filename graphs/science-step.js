@@ -14,6 +14,9 @@ export const id = 'science-step'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Derive what a numerical routine must satisfy, write an honest check for it, implement, and repair until the check holds.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['read', 'write', 'bash', 'glob']
+
 /** JSON Schema of the initial state, shown when the agent lists graphs. */
 export const input = {
   type: 'object',

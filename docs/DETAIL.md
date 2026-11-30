@@ -486,6 +486,11 @@ Long-term memories live in `langgraph_store` (table `items`).
   `science-step` (derive the limits, write an honest check, implement, repair), `gate-write`
   (draft a file, pause for approval, write only on an explicit yes), and `fanout-extract`
   (a `Send` per glob match, one JSON row per file, one markdown table).
+- A graph module may declare `tools` (the DSH tools it needs) and `maxSteps` (its circuit
+  breaker). `langgraph_run` with no graph lists every registered graph and names the tools
+  the calling agent cannot see; LangGraph itself has no notion of DSH tool scope.
+- A graph that runs shell commands runs them in the session working directory. The task
+  text and the command own the paths; the graph does not impose a directory.
 - LangGraph only accepts tools that are LangChain Runnables, so `helpers.tools()` builds
   real `tool()` instances with a zod schema converted from the DSH tool's JSON schema; the
   original JSON schema is what the chat model sends to the provider.

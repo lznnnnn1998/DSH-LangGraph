@@ -14,6 +14,9 @@ export const id = 'fanout-extract'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Fan out over a glob, extract one JSON row per file with a model, and write a markdown table.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['glob', 'read', 'write']
+
 /** JSON Schema of the initial state, shown when the agent lists graphs. */
 export const input = {
   type: 'object',
@@ -62,27 +65,34 @@ export function build({ StateGraph, Annotation, START, END, Send, helpers }) {
       return { files }
     })
     .addNode('extract', async state => {
-      const content = await helpers.callTool('read', { file_path: state.file })
-      const asked = await helpers.callModel(
-        `Extract from this file.\n\nQuestion: ${state.question}\n`
-        + (state.fields.length === 0 ? '' : `Fields: ${state.fields.join(', ')}\n`)
-        + 'Reply with one JSON object on one line. No prose, no fences.\n\n'
-        + `FILE ${state.file}:\n${String(content).slice(0, 12000)}`,
-        { temperature: 0 },
-      )
-      const parsed = firstObject(asked.text) ?? {}
-      const row = { file: state.file }
-      if (state.fields.length === 0) {
-        Object.assign(row, parsed)
-      } else {
-        for (const field of state.fields) row[field] = parsed[field] ?? ''
+      // One bad file must not sink the run: the branch reports the failure as
+      // a row, and the join still writes the table.
+      try {
+        const content = await helpers.callTool('read', { file_path: state.file })
+        const asked = await helpers.callModel(
+          `Extract from this file.\n\nQuestion: ${state.question}\n`
+          + (state.fields.length === 0 ? '' : `Fields: ${state.fields.join(', ')}\n`)
+          + 'Reply with one JSON object on one line. No prose, no fences.\n\n'
+          + `FILE ${state.file}:\n${String(content).slice(0, 12000)}`,
+          { temperature: 0 },
+        )
+        const parsed = firstObject(asked.text) ?? {}
+        const row = { file: state.file }
+        if (state.fields.length === 0) {
+          Object.assign(row, parsed)
+        } else {
+          for (const field of state.fields) row[field] = parsed[field] ?? ''
+        }
+        return { rows: [row] }
+      } catch (error) {
+        return { rows: [{ file: state.file, error: String(error?.message ?? error).slice(0, 200) }] }
       }
-      return { rows: [row] }
     })
     .addNode('compose', async state => {
       const rows = [...state.rows].sort((left, right) => String(left.file).localeCompare(String(right.file)))
       const keys = [...new Set(rows.flatMap(row => Object.keys(row)))]
-        .filter(key => key !== 'file' && key !== 'error')
+        .filter(key => key !== 'file')
+        .sort((left, right) => (left === 'error' ? 1 : 0) - (right === 'error' ? 1 : 0))
       const cell = value => String(value ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
       const lines = [
         `| file | ${keys.join(' | ')} |`,

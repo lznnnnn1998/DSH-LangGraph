@@ -2,26 +2,39 @@
  * Fresh eyes, several times, with the tests deciding.
  *
  * When a first attempt is wrong, the usual repair anchors on the wrong idea.
- * This graph throws the draft away and starts again from the task alone, up to
- * a budget, and keeps the first attempt the tests accept. It costs more than a
- * single pass and is meant for work where being right matters more than being
- * cheap.
+ * This graph asks for independent drafts instead, each written to its own
+ * candidate file and judged by the same command; the first one the tests accept
+ * wins. Nothing is deleted: failed candidates stay on disk, and the winner is
+ * copied to the target file only when one is named.
  */
 
 /** Graph id used by the `langgraph_run` tool. */
 export const id = 'multi-draft'
 
 /** One-line description shown when the agent lists graphs. */
-export const description = 'Solve from scratch several times, each attempt blind to the last, and keep the first one the tests accept.'
+export const description = 'Solve from scratch several times, each attempt blind to the last, and keep the first candidate the tests accept.'
+
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['read', 'write', 'bash', 'glob']
 
 /** JSON Schema of the initial state, shown when the agent lists graphs. */
 export const input = {
   type: 'object',
   properties: {
     task: { type: 'string', description: 'What to build or answer.' },
-    testCommand: { type: 'string', description: 'A command that exits 0 when the work is correct.' },
+    testCommand: {
+      type: 'string',
+      description: 'A command that exits 0 when a candidate is correct. It must contain "{candidate}", which is replaced with each attempt\'s file.',
+    },
     drafts: { type: 'integer', minimum: 1, maximum: 5, description: 'Independent attempts before the run stops; default 3.' },
-    resetCommand: { type: 'string', description: 'Run before each attempt to clear the previous one; defaults to "rm -f solution.py".' },
+    candidateTemplate: {
+      type: 'string',
+      description: 'Where each attempt is written; "{n}" is its number. Defaults to "candidate-{n}.py".',
+    },
+    targetFile: {
+      type: 'string',
+      description: 'If set, the winning candidate is copied here at the end. Nothing is deleted when no candidate passes.',
+    },
   },
   required: ['task', 'testCommand'],
   additionalProperties: false,
@@ -35,6 +48,11 @@ function textOf(message) {
   return String(content ?? '')
 }
 
+/** The candidate path for one attempt. */
+function candidateFor(template, index) {
+  return template.includes('{n}') ? template.replace(/\{n\}/g, String(index)) : template
+}
+
 /**
  * Build the graph.
  * @param {object} api - LangGraph API plus `helpers` bound to one run.
@@ -45,8 +63,12 @@ export async function build({ StateGraph, Annotation, START, END, helpers }) {
     task: Annotation({ reducer: (_, next) => next, default: () => '' }),
     testCommand: Annotation({ reducer: (_, next) => next, default: () => '' }),
     drafts: Annotation({ reducer: (_, next) => next, default: () => 3 }),
-    resetCommand: Annotation({ reducer: (_, next) => next, default: () => 'rm -f solution.py' }),
+    candidateTemplate: Annotation({ reducer: (_, next) => next, default: () => 'candidate-{n}.py' }),
+    targetFile: Annotation({ reducer: (_, next) => next, default: () => '' }),
     attempt: Annotation({ reducer: (_, next) => next, default: () => 0 }),
+    attempts: Annotation({ reducer: (left, right) => left.concat(right), default: () => [] }),
+    winner: Annotation({ reducer: (_, next) => next, default: () => '' }),
+    fatal: Annotation({ reducer: (_, next) => next, default: () => false }),
     testOutput: Annotation({ reducer: (_, next) => next, default: () => '' }),
     passed: Annotation({ reducer: (_, next) => next, default: () => false }),
     summary: Annotation({ reducer: (_, next) => next, default: () => '' }),
@@ -54,39 +76,54 @@ export async function build({ StateGraph, Annotation, START, END, helpers }) {
   const drafter = await helpers.createReactAgent({
     llm: helpers.chatModel({ temperature: 0 }),
     tools: helpers.tools(['read', 'write', 'bash', 'glob']),
-    prompt: 'You solve the task in one attempt, from the task alone. Earlier attempts are gone and '
-      + 'you have not seen them; that is deliberate. Read what the workspace still offers, '
-      + 'make your own choices, and finish with one line on the idea you used.',
+    prompt: 'You solve the task in one attempt, from the task alone. Earlier attempts are not shown '
+      + 'to you; that is deliberate. Read what the workspace still offers, make your own choices, '
+      + 'and finish with one line on the idea you used.',
   })
   return new StateGraph(State)
-    .addNode('reset', async state => {
-      // Best effort: the command may name a file that is not there yet.
-      await helpers.callTool('bash', { command: `${state.resetCommand} 2>/dev/null; echo "__EXIT:$?"` })
-      return { testOutput: '' }
-    })
     .addNode('draft', async state => {
+      const candidate = candidateFor(state.candidateTemplate, state.attempt + 1)
       const result = await drafter.invoke({
-        messages: [['human', `Task:\n${state.task}\n\nThis is attempt ${state.attempt + 1} of ${state.drafts}. Start from nothing.`]],
+        messages: [['human', `Task:\n${state.task}\n\nWrite this attempt to ${candidate}; that file is what `
+          + `the checker reads. Attempt ${state.attempt + 1} of ${state.drafts}.`]],
       })
       const messages = result.messages ?? []
       return { attempt: state.attempt + 1, summary: textOf(messages[messages.length - 1]).trim() }
     })
     .addNode('check', async state => {
-      const output = await helpers.callTool('bash', { command: `(${state.testCommand}) 2>&1; echo "__EXIT:$?"` })
+      const candidate = candidateFor(state.candidateTemplate, state.attempt)
+      if (!state.testCommand.includes('{candidate}')) {
+        // Retrying cannot fix a command that never looks at the candidate.
+        return {
+          passed: false,
+          fatal: true,
+          testOutput: 'testCommand has no {candidate} placeholder, so it would judge the same file every attempt',
+          attempts: [{ index: state.attempt, path: candidate, passed: false }],
+        }
+      }
+      const command = state.testCommand.replace(/\{candidate\}/g, candidate)
+      const output = await helpers.callTool('bash', { command: `(${command}) 2>&1; echo "__EXIT:$?"` })
       const exit = /__EXIT:(\d+)\s*$/.exec(output)
+      const passed = exit?.[1] === '0'
       return {
         testOutput: output.replace(/__EXIT:\d+\s*$/, '').trim(),
-        passed: exit?.[1] === '0',
+        passed,
+        winner: passed ? candidate : state.winner,
+        attempts: [{ index: state.attempt, path: candidate, passed }],
       }
     })
-    .addNode('report', async state => ({
-      summary: state.passed
-        ? `attempt ${state.attempt} of ${state.drafts} passed`
-        : `none of ${state.attempt} attempt(s) passed`,
-    }))
-    .addEdge(START, 'reset')
-    .addEdge('reset', 'draft')
+    .addNode('finalize', async state => {
+      if (!state.passed) {
+        return { summary: `no candidate passed in ${state.attempt} attempt(s); kept ${state.attempts.map(item => item.path).join(', ')}` }
+      }
+      if (state.targetFile.trim() === '') return { summary: `candidate ${state.winner} passed` }
+      await helpers.callTool('bash', {
+        command: `cp -f ${JSON.stringify(state.winner)} ${JSON.stringify(state.targetFile)} 2>&1; echo "__EXIT:$?"`,
+      })
+      return { summary: `candidate ${state.winner} passed and was copied to ${state.targetFile}` }
+    })
+    .addEdge(START, 'draft')
     .addEdge('draft', 'check')
-    .addConditionalEdges('check', state => (state.passed || state.attempt >= state.drafts ? 'report' : 'reset'))
-    .addEdge('report', END)
+    .addConditionalEdges('check', state => (state.passed || state.fatal || state.attempt >= state.drafts ? 'finalize' : 'draft'))
+    .addEdge('finalize', END)
 }

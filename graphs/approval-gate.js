@@ -12,6 +12,9 @@ export const id = 'approval-gate'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Ask before scanning: pause on a decision, then glob the approved pattern.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['glob']
+
 /** JSON Schema of the initial state, shown to the agent when it lists graphs. */
 export const input = {
   type: 'object',

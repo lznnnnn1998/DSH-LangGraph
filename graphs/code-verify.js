@@ -14,6 +14,9 @@ export const id = 'code-verify'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Write code against a test command and retry with the failure until it passes or the attempt budget runs out.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['read', 'write', 'bash', 'glob']
+
 /** JSON Schema of the initial state, shown to the agent when it lists graphs. */
 export const input = {
   type: 'object',

@@ -236,6 +236,7 @@ export function renderGraphPrompt(registry, ready) {
     ...composeGuidance,
     threadGuidance,
     `Registered graphs:\n${lines.join('\n')}`,
+    'A graph runs only with the DSH tools it needs; `langgraph_run` with no graph says which of them this agent cannot see.',
     'Omit `graph` to list input schemas, or composed graphs in this session.',
   ].join('\n\n')
 }
@@ -495,6 +496,9 @@ export function apply(ctx, config) {
             // A graph may declare its own circuit-breaker budget; the run tool
             // and the caller can still override it.
             ...(Number.isInteger(module.maxSteps) ? { maxSteps: module.maxSteps } : {}),
+            // The DSH tools it needs, so the listing can say when this agent
+            // cannot run it. LangGraph itself knows nothing about tool scope.
+            ...(Array.isArray(module.tools) ? { tools: module.tools } : {}),
           })
         } catch (error) {
           registry.set(source.id ?? source.module, { id: source.id ?? source.module, error })
@@ -815,6 +819,12 @@ export function apply(ctx, config) {
   // --- tools --------------------------------------------------------------------
   async function describeGraphs(exec) {
     await scan()
+    let visible = new Set()
+    try {
+      visible = new Set(ctx.tools.definitions(exec?.agent).map(definition => definition.name))
+    } catch {
+      // Without a tool scope the listing cannot tell; show every graph.
+    }
     const lines = []
     if (registry.size === 0) {
       lines.push('No LangGraph graph is registered.')
@@ -824,8 +834,10 @@ export function apply(ctx, config) {
         .map(entry => {
           if (entry.error !== undefined) return `- ${entry.id}: unavailable (${entry.error.message})`
           const input = describeInput(entry)
+          const missing = (entry.tools ?? []).filter(name => !visible.has(name))
           return `- ${entry.id}${entry.description === undefined ? '' : `: ${entry.description}`}`
             + (input === undefined ? '' : `\n  input: ${input}`)
+            + (missing.length === 0 ? '' : `\n  missing tools here: ${missing.join(', ')}`)
         }))
     }
     const sessionId = exec?.agent?.id

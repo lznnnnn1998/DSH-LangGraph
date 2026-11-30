@@ -147,6 +147,10 @@ export interface GraphModule {
   readonly description?: string
   /** JSON Schema of the initial state, shown to the agent. */
   readonly input?: Record<string, unknown>
+  /** DSH tools the graph needs; the listing reports any the agent cannot see. */
+  readonly tools?: readonly string[]
+  /** Circuit breaker for this graph's runs; the run tool and caller can override it. */
+  readonly maxSteps?: number
   /** Return an uncompiled StateGraph (preferred) or a compiled graph. */
   build(api: GraphApi): unknown | Promise<unknown>
 }

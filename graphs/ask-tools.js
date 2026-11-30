@@ -13,6 +13,9 @@ export const id = 'ask-tools'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Answer a question about this workspace with a ReAct agent over the glob/read tools.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['glob', 'read']
+
 /** JSON Schema of the initial state, shown to the agent when it lists graphs. */
 export const input = {
   type: 'object',

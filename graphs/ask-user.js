@@ -7,6 +7,9 @@
  */
 export const id = 'ask-user'
 export const description = 'Ask the user one question in the native question UI and return the answer.'
+
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = []
 export const input = {
   type: 'object',
   properties: {

@@ -14,6 +14,9 @@ export const id = 'ask-subagent'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Delegate a question to a DSH subagent from inside a graph node.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = []
+
 /** JSON Schema of the initial state, shown to the agent when it lists graphs. */
 export const input = {
   type: 'object',

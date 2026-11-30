@@ -13,6 +13,9 @@ export const id = 'think-build-check'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Reason about the input and the approach, build against a test command, and repair with the failure until it passes.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['read', 'write', 'bash', 'glob']
+
 /** JSON Schema of the initial state, shown when the agent lists graphs. */
 export const input = {
   type: 'object',

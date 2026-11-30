@@ -16,6 +16,9 @@ export const id: string = 'typed-report'
 /** One-line description shown when the agent lists graphs. */
 export const description: string = 'TypeScript example: glob a pattern, then classify the match set.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools: string[] = ['glob']
+
 /** JSON Schema of the initial state, shown to the agent when it lists graphs. */
 export const input = {
   type: 'object',

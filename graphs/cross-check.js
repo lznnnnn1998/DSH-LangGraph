@@ -14,6 +14,9 @@ export const id = 'cross-check'
 /** One-line description shown when the agent lists graphs. */
 export const description = 'Build a slow reference and a random-input scrambler, solve the task independently, and repair until the two agree.'
 
+/** DSH tools this graph needs; the run fails when one is not visible. */
+export const tools = ['read', 'write', 'bash', 'glob']
+
 /** JSON Schema of the initial state, shown when the agent lists graphs. */
 export const input = {
   type: 'object',
