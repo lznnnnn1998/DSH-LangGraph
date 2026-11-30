@@ -26,7 +26,7 @@ function setup(options = {}) {
   const storage = createStorageDomain()
   const ctx = createContext(storage, options)
   apply(ctx, { prompt: false, ui: false })
-  ctx.tools.definitions = () => [{ name: 'glob' }, { name: 'read' }]
+  ctx.tools.getAll = () => [{ name: 'glob' }, { name: 'read' }]
   return {
     storage,
     ctx,
@@ -97,7 +97,7 @@ test('validates without storing, and reports precise errors', async () => {
 
 test('rejects a spec whose tool is not visible to the caller', async () => {
   const { ctx, compose } = setup()
-  ctx.tools.definitions = () => []
+  ctx.tools.getAll = () => []
   const result = await compose.execute({ action: 'validate', spec: fixture('scan-report') }, exec())
   assert.equal(result.ok, false)
   assert.ok(result.errors.some(error => error.path === 'nodes[0].tool'))
@@ -261,7 +261,7 @@ test('rejects unknown actions and missing graph ids', async () => {
 test('works without a storage domain, using memory stores', async () => {
   const ctx = createContext(undefined)
   apply(ctx, { prompt: false, ui: false })
-  ctx.tools.definitions = () => []
+  ctx.tools.getAll = () => []
   const compose = ctx.tools.get('langgraph_compose')
   const composed = await compose.execute({ action: 'compose', spec: minimal('memory') }, exec())
   assert.equal(composed.ok, true)

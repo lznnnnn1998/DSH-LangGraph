@@ -10,6 +10,7 @@ async function setup() {
     graphs: [
       { id: 'time-travel', module: fixture('time-travel.js') },
       { id: 'conditional', module: fixture('conditional.js') },
+      { id: 'tool-topology', module: fixture('tool-topology.js') },
     ],
   })
   return { ctx, threads: ctx.tools.get('langgraph_threads') }
@@ -29,6 +30,36 @@ test('topology returns JSON-safe nodes and edges without a thread', async () => 
   ])
   // The response is safe to serialize for a client panel.
   assert.doesNotThrow(() => JSON.stringify(topology))
+  ctx.dispose()
+})
+
+test('topology compiles a graph whose build resolves a DSH tool without an agent scope', async () => {
+  const { ctx, threads } = await setup()
+  // The panel has no agent; build-only helpers must not require tool visibility.
+  ctx.tools.getAll = () => []
+
+  const topology = await threads.execute({ action: 'topology', graph: 'tool-topology' }, exec())
+  assert.equal(topology.graph, 'tool-topology')
+  assert.deepEqual(topology.nodes.map(node => node.id), ['__start__', 'report', '__end__'])
+  ctx.dispose()
+})
+
+test('a run resolves helpers.tools through ctx.tools.getAll', async () => {
+  const { ctx } = await setup()
+  ctx.tools.getAll = () => [{
+    name: 'read',
+    description: 'Read a file.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string' } },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  }]
+
+  const result = await ctx.tools.get('langgraph_run').execute({ graph: 'tool-topology' }, exec())
+  assert.equal(result.status, 'completed')
+  assert.equal(result.state.tools, 1)
   ctx.dispose()
 })
 

@@ -45,7 +45,7 @@ function setup(options = {}) {
   const storage = createStorageDomain()
   const ctx = createContext(storage, options)
   apply(ctx, { prompt: false, ui: false })
-  ctx.tools.definitions = () => [{ name: 'glob' }, { name: 'read' }]
+  ctx.tools.getAll = () => [{ name: 'glob' }, { name: 'read' }]
   ctx.tools.execute = async ({ calls }) => {
     const name = calls[0]?.name
     if (name === 'glob') {
@@ -169,7 +169,7 @@ test('lists composed graphs when langgraph_run is called without an id', async (
 test('runs composed graphs without a storage domain', async () => {
   const ctx = createContext(undefined)
   apply(ctx, { prompt: false, ui: false })
-  ctx.tools.definitions = () => []
+  ctx.tools.getAll = () => []
   const composed = await ctx.tools.get('langgraph_compose').execute({
     action: 'compose',
     spec: minimal('memory'),

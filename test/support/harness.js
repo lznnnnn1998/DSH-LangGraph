@@ -122,6 +122,7 @@ export function createContext(storageDomain, options = {}) {
         tools.set(definition.name, definition)
         return () => tools.delete(definition.name)
       },
+      getAll: () => [],
       definitions: () => [],
       execute: async () => {
         throw new Error('this test graph does not call DSH tools')

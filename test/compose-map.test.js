@@ -233,7 +233,7 @@ test('carries maxConcurrency into the run as a global cap', async () => {
   const storage = createStorageDomain()
   const ctx = createContext(storage)
   apply(ctx, { prompt: false, ui: false })
-  ctx.tools.definitions = () => [{ name: 'probe' }]
+  ctx.tools.getAll = () => [{ name: 'probe' }]
   let active = 0
   let peak = 0
   ctx.tools.execute = async ({ calls }) => {

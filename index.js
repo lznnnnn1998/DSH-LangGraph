@@ -521,9 +521,23 @@ export function apply(ctx, config) {
     return { llm, provider, model, reasoningEffort }
   }
 
+  /**
+   * The tool definitions visible to one agent. DSH exposes `getAll(agent)`;
+   * the `definitions` spelling is kept only for older fakes and profiles.
+   * @param {object | undefined} agent - calling agent.
+   * @returns {object[]} tool definitions.
+   */
+  function toolDefinitions(agent) {
+    const tools = ctx.tools
+    if (typeof tools?.getAll === 'function') return tools.getAll(agent)
+    if (typeof tools?.definitions === 'function') return tools.definitions(agent)
+    return []
+  }
+
   /** Helpers bound to one run: they close over the calling agent and its cancellation. */
-  function createHelpers(exec, tracer, store) {
+  function createHelpers(exec, tracer, store, options = {}) {
     const agent = exec?.agent
+    const buildOnly = options.buildOnly === true
     const signal = exec?.signal ?? new AbortController().signal
     const helpersRef = {
 
@@ -559,7 +573,18 @@ export function apply(ctx, config) {
        * @returns {object[]} LangChain tools; each call runs the DSH tool in this scope.
        */
       tools(names) {
-        const visible = new Map(ctx.tools.definitions(agent).map(definition => [definition.name, definition]))
+        // Topology only needs the shape of the build. A graph may call
+        // helpers.tools() while building, but the panel has no agent scope and
+        // cannot see the session's DSH tools; give it inert definitions instead
+        // of failing the whole topology.
+        if (buildOnly) {
+          return names.map(toolName => langchainTool({
+            name: toolName,
+            description: `DSH tool ${toolName} (topology only).`,
+            parameters: { type: 'object', properties: {}, additionalProperties: true },
+          }, async () => ''))
+        }
+        const visible = new Map(toolDefinitions(agent).map(definition => [definition.name, definition]))
         const built = []
         for (const toolName of names) {
           const definition = visible.get(toolName)
@@ -819,7 +844,7 @@ export function apply(ctx, config) {
     await scan()
     let visible = new Set()
     try {
-      visible = new Set(ctx.tools.definitions(exec?.agent).map(definition => definition.name))
+      visible = new Set(toolDefinitions(exec?.agent).map(definition => definition.name))
     } catch {
       // Without a tool scope the listing cannot tell; show every graph.
     }
@@ -886,7 +911,7 @@ export function apply(ctx, config) {
   async function topologyOf(entry) {
     const { saver } = await ensureSaver()
     const { store: graphStore } = await ensureGraphStore()
-    const helpers = createHelpers(undefined, undefined, graphStore)
+    const helpers = createHelpers(undefined, undefined, graphStore, { buildOnly: true })
     const compiled = await compile(entry, saver, helpers, graphStore)
     if (typeof compiled.getGraph !== 'function' && typeof compiled.getGraphAsync !== 'function') {
       throw new Error(`graph "${entry.id}" does not expose a topology`)
@@ -931,7 +956,7 @@ export function apply(ctx, config) {
     const conflict = threadConflict(checkpointStore, thread, sessionId, id)
     if (conflict !== undefined) throw new Error(conflict)
     const { store: graphStore } = await ensureGraphStore()
-    const helpers = createHelpers(undefined, undefined, graphStore)
+    const helpers = createHelpers(undefined, undefined, graphStore, { buildOnly: true })
     const compiled = await compile(entry, saver, helpers, graphStore)
     if (typeof compiled.getState !== 'function') return undefined
     if (typeof compiled.checkpointer?.getTuple === 'function') {
@@ -950,7 +975,7 @@ export function apply(ctx, config) {
     ensureSaver,
     topologyOf,
     withThreadLock,
-    getVisibleTools: exec => ctx.tools.definitions(exec?.agent),
+    getVisibleTools: exec => toolDefinitions(exec?.agent),
     getSessionId: exec => exec?.agent?.id,
     getCwd: exec => exec?.agent?.cwd ?? exec?.cwd,
     readStateOf: readComposedState,

@@ -49,7 +49,7 @@ function failingSpec() {
 
 test('a node failure returns the boundary, dependencies, and bounded state', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'boom' }]
+  ctx.tools.getAll = () => [{ name: 'boom' }]
   ctx.tools.execute = async ({ calls }) => {
     assert.equal(calls[0].name, 'boom')
     throw toolError('boom failed')
@@ -85,7 +85,7 @@ test('a node failure returns the boundary, dependencies, and bounded state', asy
 
 test('a map item failure names the map node and item index', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'read' }]
+  ctx.tools.getAll = () => [{ name: 'read' }]
   ctx.tools.execute = async ({ calls }) => {
     const args = JSON.parse(calls[0].arguments)
     if (args.path === 'b.js') throw toolError('read: ENOENT')
@@ -145,7 +145,7 @@ test('a map item failure names the map node and item index', async () => {
 
 test('a static fan-out branch failure names the branch', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'left' }, { name: 'right' }]
+  ctx.tools.getAll = () => [{ name: 'left' }, { name: 'right' }]
   ctx.tools.execute = async ({ calls }) => {
     if (calls[0].name === 'left') throw toolError('left failed')
     return textResult('B')
@@ -189,7 +189,7 @@ test('a static fan-out branch failure names the branch', async () => {
 
 test('a run past maxSteps fails with the recursion error', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => []
+  ctx.tools.getAll = () => []
   try {
     const spec = {
       ir: 1,
@@ -215,7 +215,7 @@ test('a run past maxSteps fails with the recursion error', async () => {
 
 test('a choice with no matching guard reports the source node', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => []
+  ctx.tools.getAll = () => []
   try {
     const spec = {
       ir: 1,
@@ -240,7 +240,7 @@ test('a choice with no matching guard reports the source node', async () => {
 
 test('a background failure returns the structured result', async () => {
   const { ctx, compose, run } = setup({ jobs: true })
-  ctx.tools.definitions = () => [{ name: 'boom' }]
+  ctx.tools.getAll = () => [{ name: 'boom' }]
   ctx.tools.execute = async () => {
     throw toolError('background boom')
   }
@@ -261,7 +261,7 @@ test('a background failure returns the structured result', async () => {
 
 test('bounds a large failure state and keeps at most three supersteps', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'boom' }]
+  ctx.tools.getAll = () => [{ name: 'boom' }]
   ctx.tools.execute = async () => {
     throw toolError('boom')
   }

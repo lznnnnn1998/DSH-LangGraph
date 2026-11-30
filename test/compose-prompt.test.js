@@ -29,7 +29,7 @@ function linearSpec(count) {
 function setup() {
   const ctx = createContext(createStorageDomain())
   apply(ctx, { prompt: false, ui: false })
-  ctx.tools.definitions = () => [{ name: 'glob' }, { name: 'read' }]
+  ctx.tools.getAll = () => [{ name: 'glob' }, { name: 'read' }]
   return { ctx, compose: ctx.tools.get('langgraph_compose') }
 }
 

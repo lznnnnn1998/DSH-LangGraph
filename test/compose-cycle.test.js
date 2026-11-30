@@ -51,7 +51,7 @@ function loopSpec() {
 
 test('composes and runs a bounded repair loop', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'tick' }, { name: 'judge' }]
+  ctx.tools.getAll = () => [{ name: 'tick' }, { name: 'judge' }]
   ctx.tools.execute = async ({ calls }) => {
     const args = JSON.parse(calls[0].arguments)
     return textResult(calls[0].name === 'tick' ? String(args.value + 1) : `note-${args.value}`)
@@ -72,7 +72,7 @@ test('composes and runs a bounded repair loop', async () => {
 
 test('a failure inside a loop reports the whole SCC and the recent iterations', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'tick' }, { name: 'judge' }]
+  ctx.tools.getAll = () => [{ name: 'tick' }, { name: 'judge' }]
   ctx.tools.execute = async ({ calls }) => {
     const args = JSON.parse(calls[0].arguments)
     if (calls[0].name === 'tick') return textResult(String(args.value + 1))
@@ -101,7 +101,7 @@ test('a failure inside a loop reports the whole SCC and the recent iterations', 
 
 test('a cycle with no conditional exit is allowed but warned', async () => {
   const { ctx, compose } = setup()
-  ctx.tools.definitions = () => []
+  ctx.tools.getAll = () => []
   try {
     const spec = {
       ir: 1,

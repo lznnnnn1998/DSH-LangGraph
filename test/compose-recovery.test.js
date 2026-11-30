@@ -51,7 +51,7 @@ function mapSpec() {
 
 test('resume retries a transient map item on the same thread', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'read' }]
+  ctx.tools.getAll = () => [{ name: 'read' }]
   let failedOnce = false
   ctx.tools.execute = async ({ calls }) => {
     const args = JSON.parse(calls[0].arguments)
@@ -82,7 +82,7 @@ test('resume retries a transient map item on the same thread', async () => {
 
 test('edit the failure checkpoint and replay with the corrected state', async () => {
   const { ctx, compose, run, threads } = setup()
-  ctx.tools.definitions = () => [{ name: 'check' }]
+  ctx.tools.getAll = () => [{ name: 'check' }]
   ctx.tools.execute = async ({ calls }) => {
     const args = JSON.parse(calls[0].arguments)
     if (args.go !== true) throw toolError('go is false')
@@ -160,7 +160,7 @@ function forkableSpec() {
 
 test('fork the downstream, edit the tool, compose and run it', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'boom' }, { name: 'ok' }]
+  ctx.tools.getAll = () => [{ name: 'boom' }, { name: 'ok' }]
   ctx.tools.execute = async ({ calls }) => {
     if (calls[0].name === 'boom') throw toolError('boom failed')
     return textResult('fixed')
@@ -207,7 +207,7 @@ test('fork the downstream, edit the tool, compose and run it', async () => {
 
 test('fork keeps a loop SCC as one recovery unit', async () => {
   const { ctx, compose, run } = setup()
-  ctx.tools.definitions = () => [{ name: 'tick' }, { name: 'judge' }]
+  ctx.tools.getAll = () => [{ name: 'tick' }, { name: 'judge' }]
   ctx.tools.execute = async ({ calls }) => {
     const args = JSON.parse(calls[0].arguments)
     return textResult(calls[0].name === 'tick' ? String(args.value + 1) : `note-${args.value}`)
@@ -263,7 +263,7 @@ test('fork keeps a loop SCC as one recovery unit', async () => {
 
 test('fork rejects another session, a missing source, and an unknown node', async () => {
   const { ctx, compose } = setup()
-  ctx.tools.definitions = () => [{ name: 'boom' }]
+  ctx.tools.getAll = () => [{ name: 'boom' }]
   ctx.tools.execute = async () => {
     throw toolError('boom')
   }
