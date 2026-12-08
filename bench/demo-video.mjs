@@ -16,7 +16,11 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '..')
-const harness = process.env.DSH_HARNESS ?? '/Users/zhinan/deepseek-harness'
+const harness = process.env.DSH_HARNESS
+if (!harness) {
+  console.error('DSH_HARNESS is required (path to a deepseek-harness checkout)')
+  process.exit(2)
+}
 const require = createRequire(`${harness}/apps/web/package.json`)
 const { chromium } = require('playwright')
 

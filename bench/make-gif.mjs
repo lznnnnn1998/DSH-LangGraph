@@ -15,12 +15,16 @@ import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '..')
-const harness = process.env.DSH_HARNESS ?? '/Users/zhinan/deepseek-harness'
+const harness = process.env.DSH_HARNESS
+if (!harness) {
+  console.error('DSH_HARNESS is required (path to a deepseek-harness checkout)')
+  process.exit(2)
+}
 const require = createRequire(`${harness}/apps/web/package.json`)
 const { chromium } = require('playwright')
 
@@ -42,7 +46,8 @@ const contentTypes = { '.webm': 'video/webm', '.png': 'image/png', '.html': 'tex
 async function serve() {
   const server = createServer(async (request, response) => {
     const path = resolve(repo, decodeURIComponent(request.url.split('?')[0]).replace(/^\/+/, ''))
-    if (!path.startsWith(repo)) {
+    const rel = relative(repo, path)
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
       response.writeHead(403).end()
       return
     }
@@ -122,7 +127,7 @@ try {
     height: window.__frame.video.videoHeight,
   }))
   const height = Math.round((meta.height * width) / meta.width)
-  page.setViewportSize({ width, height })
+  await page.setViewportSize({ width, height })
   console.log(JSON.stringify({ source, ...meta, width, height, duration: meta.duration }))
 
   async function grab(time) {
@@ -166,6 +171,7 @@ try {
       if (index % 10 === 0) console.log(`frame ${index}/${count} at ${time.toFixed(2)}s`)
     }
     const delay = Math.round(100 / fps)
+    await mkdir(dirname(out), { recursive: true })
     execFileSync('magick', [
       '-delay', String(delay),
       '-loop', '0',
@@ -175,7 +181,6 @@ try {
       '-layers', 'Optimize',
       out,
     ])
-    await mkdir(dirname(out), { recursive: true })
     console.log(`wrote ${out}`)
   }
 } finally {

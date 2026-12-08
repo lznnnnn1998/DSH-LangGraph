@@ -7,21 +7,27 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 function packList() {
-  const stdout = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: 120_000,
-  })
-  return JSON.parse(stdout)[0]
+  const cacheDir = mkdtempSync(join(tmpdir(), 'lg-pack-cache-'))
+  try {
+    const stdout = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts', '--cache', cacheDir], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 120_000,
+    })
+    return JSON.parse(stdout)[0]
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true })
+  }
 }
 
 const packed = packList()
@@ -73,5 +79,15 @@ test('the tarball stays small enough to install without thinking', () => {
   for (const file of packed.files) {
     if (file.path === 'media/dsh-langgraph-demo.webm') continue
     assert.ok(file.size <= 2 * 1024 * 1024, `large file: ${file.path} (${file.size} bytes)`)
+  }
+})
+
+test('every packed file is world-readable and carries no local home paths', () => {
+  const textExtensions = /\.(?:js|mjs|ts|tsx|json|html|md|yml|yaml)$/
+  for (const file of packed.files) {
+    assert.equal(file.mode & 0o444, 0o444, `not world-readable: ${file.path} (${file.mode.toString(8)})`)
+    if (!textExtensions.test(file.path)) continue
+    const text = readFileSync(resolve(root, file.path), 'utf8')
+    assert.doesNotMatch(text, /\/Users\/[A-Za-z0-9._-]+\//, `local macOS home path in ${file.path}`)
   }
 })

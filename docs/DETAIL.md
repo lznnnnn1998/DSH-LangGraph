@@ -105,12 +105,12 @@ thresholds and node-kind heuristics live in the advisory lint and `describe`.
 - The section sits just before the subagent guidance, after the `workflow` tool's
   "only when the user asks" rule. An earlier placement at `TOOL_WORKFLOW` made the two
   "workflow" instructions read as one.
-- The section also says that `langgraph_run` only runs registered graphs and cannot
-  define one: one-off or still-unclear work stays on ordinary DSH tools (or `workflow`
-  for an ad-hoc fan-out), and a reusable shape belongs in a profile graph module. It
-  gives no concrete examples for that choice, so the model composes the shape instead
-  of copying one.
-- Apart from the section and the two tool schemas, the plugin injects no runtime context;
+- The section also states that one-off or still-unclear work stays on ordinary DSH tools
+  (or `workflow` for an ad-hoc fan-out), composed graphs are session-owned immutable specs
+  rather than files or DSH Sessions, and a shape worth reusing belongs in a profile graph
+  module. It gives no concrete examples for that choice, so the model composes the shape
+  instead of copying one.
+- Apart from the section and the three tool schemas, the plugin injects no runtime context;
   per-session thread facts are read on demand with `langgraph_threads`. See
   [CONTEXT.md](CONTEXT.md) for the mapping and the maintenance rules.
 
@@ -198,9 +198,8 @@ drawable structure without needing a thread:
 - The response is plain JSON (`Graph.toJSON()`), safe to hand to a client panel; a
   conditional edge carries `conditional: true`.
 - Compiling runs `build(api)`, so a graph module's build must stay side-effect free.
-- This is the host half of the client view; it works from the model-facing tool and from
-  any host code that can call the tool. A dedicated topology panel is a client change
-  outside this package's host-only scope.
+- This is the host half of the client view; it works from the model-facing tool, from any
+  host code that can call the tool, and from the Web panel below.
 
 ## Web panel
 
@@ -441,7 +440,7 @@ Long-term memories live in `langgraph_store` (table `items`).
   every session's.
 - What a graph inherits from the agent: **tools**, resolved in the calling agent's scope,
   but only those the graph names — `helpers.tools([...])` reads
-  `ctx.tools.definitions(agent)` and throws with the visible names when one is missing,
+  `ctx.tools.getAll(agent)` and throws with the visible names when one is missing,
   and `helpers.callTool` runs through the same executor. **Not inherited**: the session's
   system prompt, and with it the skill catalog, the runtime context (cwd, date), and
   AGENTS.md instructions. `helpers.chatModel()` therefore starts with no bound tools, and
