@@ -395,6 +395,7 @@ export class DshCheckpointSaver extends BaseCheckpointSaver {
    * @param {string} thread - thread id.
    */
   async forgetThreadRecords(thread) {
+    assertSafeKey('thread_id', thread)
     const checkpointKeys = []
     for (const key of this.table('checkpoints').keys()) {
       try {
@@ -434,7 +435,7 @@ export class DshCheckpointSaver extends BaseCheckpointSaver {
       })
       return
     }
-    if (existing.sessionId !== null && meta.sessionId !== undefined && existing.sessionId !== meta.sessionId) {
+    if (existing.sessionId !== null && existing.sessionId !== meta.sessionId) {
       throw new Error(`thread "${thread}" belongs to another session`)
     }
     if (existing.graph !== null && existing.graph !== meta.graph) {
@@ -487,7 +488,7 @@ export class DshCheckpointSaver extends BaseCheckpointSaver {
     if (this.retention <= 0) return
     const rows = []
     let threadCheckpoints = 0
-    for (const [key, record] of this.table('checkpoints').entries()) {
+    for (const key of this.table('checkpoints').keys()) {
       let parsed
       try {
         parsed = parseCheckpointKey(key)
@@ -549,7 +550,9 @@ export class DshCheckpointSaver extends BaseCheckpointSaver {
       rows.push({ thread, ...record })
     }
     rows.sort((left, right) => right.updatedAt - left.updatedAt)
-    return options.limit === undefined ? rows : rows.slice(0, options.limit)
+    if (options.limit === undefined) return rows
+    const limit = Number.isInteger(options.limit) ? Math.max(0, options.limit) : rows.length
+    return rows.slice(0, limit)
   }
 
   /**

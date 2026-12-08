@@ -167,3 +167,14 @@ test('rejects unsafe thread ids', async () => {
   await assert.rejects(saver.getTuple({ configurable: { thread_id: '__proto__' } }), /reserved/)
   assert.throws(() => saver.threadMeta('__proto__'), /reserved/)
 })
+
+test('rejects session-less takeover of a session-owned thread and clamps negative limits', async () => {
+  const { saver } = await openCheckpointStore(createStorageDomain())
+  await saver.claimThread('thread-owned', { graph: 'scan-report', sessionId: 'session-1' })
+  await assert.rejects(
+    saver.claimThread('thread-owned', { graph: 'scan-report' }),
+    /another session/,
+  )
+  assert.deepEqual(saver.listThreads({ limit: -1 }), [])
+  assert.deepEqual(saver.listThreads({ limit: 0 }), [])
+})

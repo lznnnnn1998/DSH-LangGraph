@@ -53,6 +53,8 @@ test('describes the IR without touching storage', async () => {
   assert.match(result.law, /does not concatenate|MUST NOT be read as array concatenation/)
   assert.ok(result.reference.nodes.tool)
   assert.match(result.reference.nodes.tool.args, /unchanged|own argument names/)
+  assert.match(result.reference.nodes.tool.args, /read \{file_path\}/)
+  assert.doesNotMatch(result.reference.nodes.tool.args, /read \{path\}/)
   assert.ok(result.reference.nodes.agent)
   assert.ok(result.reference.nodes.map)
   assert.ok(result.reference.nodes.subagent)
@@ -207,11 +209,14 @@ test('reads a spec file inside the session workspace and rejects escapes', async
   const dir = await mkdtemp(join(tmpdir(), 'lg-compose-'))
   try {
     await writeFile(join(dir, 'graph.lg.json'), JSON.stringify(minimal('from-file')), 'utf8')
+    await writeFile(join(dir, '..local.json'), JSON.stringify(minimal('dotdot-inside')), 'utf8')
     const { ctx, compose } = setup()
     const scope = { agent: { id: 'session-1', cwd: dir } }
     const composed = await compose.execute({ action: 'compose', path: 'graph.lg.json' }, scope)
     assert.equal(composed.ok, true)
     assert.match(composed.graph, /^lg_adhoc_/)
+    const dotdotInside = await compose.execute({ action: 'validate', path: '..local.json' }, scope)
+    assert.equal(dotdotInside.ok, true, 'a filename starting with .. inside cwd is allowed')
     const escape = await compose.execute({ action: 'compose', path: '../outside.json' }, scope)
     assert.match(escape.error, /inside the session workspace/)
     const absolute = await compose.execute({ action: 'compose', path: join(dir, 'graph.lg.json') }, scope)
@@ -223,6 +228,21 @@ test('reads a spec file inside the session workspace and rejects escapes', async
     const both = await compose.execute({ action: 'compose', path: 'graph.lg.json', spec: minimal('both') }, scope)
     assert.match(both.error, /either `spec` or `path`/)
     ctx.dispose()
+
+    // Real DSH resolves the session workspace via ctx.get('workingDirectory').ensure(agent, signal).
+    const wdCalls = []
+    const wdSetup = setup({
+      workingDirectory: {
+        async ensure(agent) {
+          wdCalls.push(agent?.id)
+          return dir
+        },
+      },
+    })
+    const fromService = await wdSetup.compose.execute({ action: 'compose', path: 'graph.lg.json' }, exec('session-wd'))
+    assert.equal(fromService.ok, true, JSON.stringify(fromService))
+    assert.deepEqual(wdCalls, ['session-wd'])
+    wdSetup.ctx.dispose()
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

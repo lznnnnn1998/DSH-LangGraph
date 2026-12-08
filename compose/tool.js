@@ -8,7 +8,7 @@
  */
 
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   END,
   GUARD_OPS,
@@ -306,8 +306,9 @@ downstream or SCC for a graph bug.
 at-least-once applies.
 
 Article 8. Limits.
-8.1 Nodes 64; edges 128; state fields 64; spec JSON 256 KiB; maxSteps 1-200 (default 25);
-map maxItems 1-100 (default 50); map maxConcurrency 1-16 (default 8); specs per session 64.
+8.1 Nodes 64; edges 128; state fields 64; spec JSON 256 KiB; maxSteps 1-200 (when absent, the
+run's circuit breaker of 200 applies); map maxItems 1-100 (default 50); map maxConcurrency 1-16
+(default 8); specs per session 64.
 `.trim()
 
 /** Short IR topology for `validate`, which does not build a LangGraph. */
@@ -343,7 +344,7 @@ function describe(options = {}) {
         nodes: `array of 1..${LIMITS.nodes} nodes`,
         edges: `array of 1..${LIMITS.edges} edges`,
         'output?': 'state field names returned to the caller; omit for all fields',
-        'maxSteps?': `integer 1..${LIMITS.maxSteps}; default ${LIMITS.defaultMaxSteps}`,
+        'maxSteps?': `integer 1..${LIMITS.maxSteps}; when absent, the run's circuit breaker (${LIMITS.defaultMaxSteps}) applies`,
       },
       stateField: {
         type: STATE_TYPES,
@@ -355,7 +356,7 @@ function describe(options = {}) {
           id: 'string',
           do: 'tool',
           tool: 'a tool visible to this agent',
-          args: 'passed unchanged to the DSH tool: use the tool\'s own argument names (glob {pattern}, read {path}, write {path, content}); values may be JSON literals or { $state: "field" } references',
+          args: 'passed unchanged to the DSH tool: use the tool\'s own argument names (glob {pattern}, read {file_path}, write {file_path, content}); values may be JSON literals or { $state: "field" } references',
           out: 'state field -> transform',
         },
         model: {
@@ -441,7 +442,7 @@ async function readSpecFile(pathArg, cwd) {
   if (!pathArg.endsWith('.json')) return { error: '`path` must point at a .json file (`.lg.json` by convention)' }
   const file = resolve(cwd, pathArg)
   const rel = relative(cwd, file)
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     return { error: '`path` must stay inside the session workspace' }
   }
   let realRoot
@@ -455,7 +456,7 @@ async function readSpecFile(pathArg, cwd) {
     return { error: `cannot read "${pathArg}": ${error?.message ?? error}` }
   }
   const realRel = relative(realRoot, realFile)
-  if (realRel === '' || realRel.startsWith('..') || isAbsolute(realRel)) {
+  if (realRel === '' || realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
     return { error: '`path` must stay inside the session workspace' }
   }
   if (!realFile.endsWith('.json')) return { error: '`path` must point at a .json file (`.lg.json` by convention)' }
@@ -513,7 +514,7 @@ export function createComposeTool(deps) {
       if (!isPlainObject(args.spec)) return { error: '`spec` must be a GraphSpec JSON object' }
       return { spec: args.spec, source: args.spec }
     }
-    if (hasPath) return await readSpecFile(args.path.trim(), getCwd(exec))
+    if (hasPath) return await readSpecFile(args.path.trim(), await getCwd(exec))
     return { error: 'pass `spec` (the GraphSpec object) or `path` (a .json file in the session workspace)' }
   }
 

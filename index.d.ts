@@ -11,7 +11,7 @@
  * export function build({ StateGraph, Annotation, START, END, helpers }: GraphApi) { ... }
  * ```
  */
-import { Annotation, END, START, StateGraph, getStore, interrupt } from '@langchain/langgraph'
+import { Annotation, Command, END, Send, START, StateGraph, getStore, interrupt } from '@langchain/langgraph'
 import type { BaseCheckpointSaver, BaseStore } from '@langchain/langgraph-checkpoint'
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 
@@ -22,11 +22,15 @@ export interface ModelRouteOptions {
   reasoningEffort?: string
 }
 
-/** Options for one text-only model call. */
-export interface CallModelOptions extends ModelRouteOptions {
-  system?: string
+/** Options for `helpers.chatModel`. */
+export interface ChatModelOptions extends ModelRouteOptions {
   temperature?: number
   maxTokens?: number
+}
+
+/** Options for one text-only model call. */
+export interface CallModelOptions extends ChatModelOptions {
+  system?: string
 }
 
 /** Options for one DSH subagent delegation. */
@@ -105,7 +109,7 @@ export interface GraphHelpers {
     ToolMessage: unknown
   }
   /** A LangChain chat model over this deployment's model route. */
-  chatModel(options?: ModelRouteOptions): BaseChatModel
+  chatModel(options?: ChatModelOptions): BaseChatModel
   /** Wrap visible DSH tools as LangChain tools. */
   tools(names: string[]): unknown[]
   /** LangGraph's prebuilt ReAct agent over DSH tools and the DSH model. */
@@ -128,6 +132,8 @@ export interface GraphApi {
   readonly Annotation: typeof Annotation
   readonly START: typeof START
   readonly END: typeof END
+  readonly Send: typeof Send
+  readonly Command: typeof Command
   readonly interrupt: typeof interrupt
   /** LangGraph's config-scoped store accessor; nodes use `getStore(config)`. */
   readonly getStore: typeof getStore
@@ -281,6 +287,7 @@ export interface ComposeEdge {
 
 /** The strict JSON IR accepted by `langgraph_compose`. */
 export interface GraphSpec {
+  $schema?: string
   ir: 1
   name?: string
   description?: string

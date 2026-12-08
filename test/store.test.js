@@ -143,7 +143,48 @@ test('lists namespaces with prefix, suffix and depth conditions', async () => {
     ['users', 'alice'],
     ['users', 'bob'],
   ])
+  assert.deepEqual(await store.listNamespaces({ suffix: ['notes'], maxDepth: 2 }), [
+    ['users', 'alice'],
+    ['users', 'bob'],
+  ])
   assert.deepEqual(await store.listNamespaces({ limit: 1, offset: 1 }), [['users', 'alice', 'notes']])
+})
+
+test('supports $in/$nin, rejects unknown filter operators, ignores prototype fields, and isolates items', async () => {
+  const { store } = await createStore()
+  await store.put(['m'], 'a', { kind: 'task', weight: 2, nested: { ok: true } })
+  await store.put(['m'], 'b', { kind: 'memo', weight: null })
+
+  assert.deepEqual(
+    (await store.search(['m'], { filter: { kind: { $in: ['task', 'note'] } } })).map(item => item.key),
+    ['a'],
+  )
+  assert.deepEqual(
+    (await store.search(['m'], { filter: { kind: { $nin: ['task'] } } })).map(item => item.key),
+    ['b'],
+  )
+  assert.deepEqual(
+    await store.search(['m'], { filter: { kind: { $unknown: 'task' } } }),
+    [],
+    'unknown $ operators do not match every item',
+  )
+  assert.deepEqual(
+    await store.search(['m'], { filter: { weight: { $lte: 0 } } }),
+    [],
+    'null does not match numeric range filters',
+  )
+  assert.deepEqual(
+    await store.search(['m'], { filter: { toString: { $ne: undefined } } }),
+    [],
+    'inherited Object.prototype properties are ignored',
+  )
+
+  const got = await store.get(['m'], 'a')
+  got.value.nested.ok = false
+  got.namespace.push('mutated')
+  const fresh = await store.get(['m'], 'a')
+  assert.equal(fresh.value.nested.ok, true)
+  assert.deepEqual(fresh.namespace, ['m'])
 })
 
 test('batch aligns get, put, search and list results', async () => {

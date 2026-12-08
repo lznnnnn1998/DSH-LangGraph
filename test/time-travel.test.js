@@ -53,6 +53,7 @@ test('lists checkpoint history, edits a checkpoint, and replays from it', async 
   assert.equal(replayed.checkpoint, edited.checkpoint)
   assert.equal(replayed.state.value, 101)
   assert.equal(replayed.state.runs, 1)
+  assert.ok(replayed.report.steps > beforeStep.step, 'replay reports the new head step, not the replayed snapshot step')
 
   ctx.dispose()
 })
@@ -105,6 +106,18 @@ test('rejects a missing checkpoint, a checkpoint without a thread, and bad edit 
 
   const missing = await run.execute({ graph: 'time-travel', thread: first.thread, checkpoint: 'nope' }, exec())
   assert.match(missing.error, /not found/)
+
+  const missingWithInput = await run.execute(
+    { graph: 'time-travel', thread: first.thread, checkpoint: 'nope', input: { value: 2 } },
+    exec(),
+  )
+  assert.match(missingWithInput.error, /not found/)
+
+  const reservedThread = await run.execute({ graph: 'time-travel', thread: '__proto__', input: { value: 1 } }, exec())
+  assert.match(reservedThread.error, /reserved/)
+
+  const reservedDelete = await threads.execute({ action: 'delete', thread: '__proto__' }, exec())
+  assert.match(reservedDelete.error, /reserved/)
 
   const state = await threads.execute(
     { action: 'state', graph: 'time-travel', thread: first.thread, checkpoint: 'nope' },

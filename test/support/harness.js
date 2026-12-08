@@ -114,6 +114,7 @@ export function createContext(storageDomain, options = {}) {
       if (service === 'connection') return connection
       if (service === 'systemPrompt') return systemPrompt
       if (service === 'jobs') return jobs
+      if (service === 'workingDirectory') return options.workingDirectory
       return undefined
     },
     logger: { warn() {} },

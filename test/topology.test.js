@@ -79,3 +79,79 @@ test('topology names conditional edges and rejects unknown graphs', async () => 
   ])
   ctx.dispose()
 })
+
+test('topology compiles every shipped built-in graph without llm or tool scopes, with exact conditional targets', async () => {
+  const { ctx, threads } = await setup()
+  const shipped = [
+    'approval-gate',
+    'ask-subagent',
+    'ask-tools',
+    'ask-user',
+    'ask-workspace',
+    'code-verify',
+    'cross-check',
+    'fanout-extract',
+    'gate-write',
+    'multi-draft',
+    'scan-report',
+    'science-step',
+    'think-build-check',
+    'typed-report',
+  ]
+  for (const id of shipped) {
+    const topology = await threads.execute({ action: 'topology', graph: id }, exec())
+    assert.equal(topology.error, undefined, `${id}: ${topology.error}`)
+    assert.equal(topology.graph, id)
+    assert.ok(topology.nodes.length >= 3, `${id} has nodes`)
+  }
+  const gateWrite = await threads.execute({ action: 'topology', graph: 'gate-write' }, exec())
+  const approveTargets = gateWrite.edges
+    .filter(edge => edge.source === 'approve' && edge.conditional === true)
+    .map(edge => edge.target)
+    .sort()
+  assert.deepEqual(approveTargets, ['skip', 'write'])
+  ctx.dispose()
+})
+
+test('composed graph topology emits only declared choice and map targets', async () => {
+  const { ctx, threads } = await setup()
+  const compose = ctx.tools.get('langgraph_compose')
+  ctx.tools.getAll = () => [{ name: 'glob' }, { name: 'read' }]
+  const spec = {
+    ir: 1,
+    name: 'exact-topology',
+    state: {
+      files: { type: 'string[]', default: [] },
+      rows: { type: 'string[]', default: [], reducer: 'append' },
+      ok: { type: 'boolean', default: false },
+    },
+    nodes: [
+      { id: 'list', do: 'tool', tool: 'glob', args: { pattern: '*.js' }, out: { files: 'lines' } },
+      { id: 'read', do: 'map', over: 'files', body: { do: 'tool', tool: 'read', args: { file_path: { $state: 'item' } }, out: { rows: 'text' } } },
+      { id: 'check', do: 'set', values: { ok: true } },
+      { id: 'done', do: 'set', values: {} },
+    ],
+    edges: [
+      { from: 'START', to: 'list' },
+      { from: 'list', to: 'read' },
+      { from: 'read', to: 'check' },
+      { from: 'check', to: 'done', when: { op: 'eq', args: [{ $state: 'ok' }, true] } },
+      { from: 'check', to: 'END', when: true },
+      { from: 'done', to: 'END' },
+    ],
+  }
+  const composed = await compose.execute({ action: 'compose', spec }, exec('session-1'))
+  assert.equal(composed.ok, true, JSON.stringify(composed.errors))
+
+  const topology = await threads.execute({ action: 'topology', graph: composed.graph }, exec('session-1'))
+  const fanoutTargets = topology.edges
+    .filter(edge => edge.source === 'read__fanout' && edge.conditional === true)
+    .map(edge => edge.target)
+  assert.deepEqual(fanoutTargets, ['read'])
+  const checkTargets = topology.edges
+    .filter(edge => edge.source === 'check' && edge.conditional === true)
+    .map(edge => edge.target)
+    .sort()
+  assert.deepEqual(checkTargets, ['__end__', 'done'])
+  ctx.dispose()
+})

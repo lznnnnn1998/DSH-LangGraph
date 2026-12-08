@@ -18,8 +18,20 @@ import { tool } from '@langchain/core/tools'
  */
 export function zodFromJsonSchema(schema) {
   if (schema === null || typeof schema !== 'object') return z.any()
+  if (Array.isArray(schema.enum)) {
+    if (schema.enum.length === 0) return z.never()
+    if (schema.enum.every(item => typeof item === 'string')) return z.enum(schema.enum)
+    if (schema.enum.length === 1) return z.literal(schema.enum[0])
+    return z.union(schema.enum.map(item => z.literal(item)))
+  }
   const type = schema.type
-  if (type === 'string') return Array.isArray(schema.enum) ? z.enum(schema.enum) : z.string()
+  if (Array.isArray(type)) {
+    const members = type.map(member => zodFromJsonSchema({ ...schema, type: member }))
+    if (members.length === 0) return z.never()
+    if (members.length === 1) return members[0]
+    return z.union(members)
+  }
+  if (type === 'string') return z.string()
   if (type === 'number') return z.number()
   if (type === 'integer') return z.number().int()
   if (type === 'boolean') return z.boolean()
@@ -34,7 +46,11 @@ export function zodFromJsonSchema(schema) {
       shape[key] = required.has(key) ? inner : inner.optional()
     }
     const object = z.object(shape)
-    return schema.additionalProperties === true ? object.passthrough() : object
+    if (schema.additionalProperties === true) return object.passthrough()
+    if (schema.additionalProperties !== null && typeof schema.additionalProperties === 'object') {
+      return object.catchall(zodFromJsonSchema(schema.additionalProperties))
+    }
+    return object
   }
   return z.any()
 }

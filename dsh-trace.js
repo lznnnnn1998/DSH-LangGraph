@@ -17,6 +17,15 @@
 const MAX_TEXT = 4000
 const MAX_MESSAGE_TEXT = 1500
 
+/** JSON-safe stringification, falling back to `"{}"` when a value cannot serialize. */
+function jsonText(value, fallback = '{}') {
+  try {
+    return JSON.stringify(value, (_key, item) => (typeof item === 'bigint' ? String(item) : item)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
 /** JSON-safe value, or the fallback when the value cannot round-trip. */
 function jsonValue(value, fallback = {}) {
   try {
@@ -226,7 +235,7 @@ export function createTracer(exec, graphId, configured = true, onEvent) {
       if (trace === undefined) return
       if (trace.kind === 'node' && trace.runId === runId) {
         finish(trace, {
-          content: [{ type: 'text', text: clip(JSON.stringify(jsonValue(outputs))) }],
+          content: [{ type: 'text', text: clip(jsonText(outputs)) }],
         })
         const index = nodes.lastIndexOf(trace)
         if (index >= 0) nodes.splice(index, 1)

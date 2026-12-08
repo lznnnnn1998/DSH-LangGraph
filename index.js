@@ -251,7 +251,9 @@ export function renderGraphPrompt(registry, ready) {
  */
 export function apply(ctx, config) {
   const extra = Array.isArray(config?.graphs) ? config.graphs : []
-  const recursionLimit = Number.isInteger(config?.recursionLimit) ? config.recursionLimit : DEFAULT_RECURSION_LIMIT
+  const recursionLimit = Number.isInteger(config?.recursionLimit) && config.recursionLimit >= 1
+    ? config.recursionLimit
+    : DEFAULT_RECURSION_LIMIT
   const configuredModel = config?.model ?? {}
   const traceEnabled = config?.trace !== false
   const promptEnabled = config?.prompt !== false
@@ -331,7 +333,6 @@ export function apply(ctx, config) {
   let graphStorePromise
   /** @type {import('@langchain/langgraph-checkpoint').InMemoryStore | undefined} */
   let memoryGraphStore
-  let graphStoreFailure
 
   /** Open the durable BaseStore once, or resolve undefined without a storage domain. */
   function openGraphStore() {
@@ -347,7 +348,6 @@ export function apply(ctx, config) {
         openedGraphStore = openedStore
         return openedStore.store
       } catch (error) {
-        graphStoreFailure = error
         ctx.logger?.warn(`langgraph: durable store unavailable, falling back to memory: ${error?.message ?? error}`)
         return undefined
       }
@@ -373,7 +373,6 @@ export function apply(ctx, config) {
   let specStorePromise
   /** @type {ReturnType<typeof createMemorySpecStore> | undefined} */
   let memorySpecStore
-  let specStoreFailure
 
   /** Open the durable spec store once, or resolve undefined without a storage domain. */
   function openSpecs() {
@@ -389,7 +388,6 @@ export function apply(ctx, config) {
         openedSpecStore = openedStore
         return openedStore.store
       } catch (error) {
-        specStoreFailure = error
         ctx.logger?.warn(`langgraph: composed graph store unavailable, falling back to memory: ${error?.message ?? error}`)
         return undefined
       }
@@ -424,8 +422,18 @@ export function apply(ctx, config) {
    * @param {string | undefined} graph - graph the caller wants to run.
    * @returns {string | undefined} a model-facing error.
    */
+  const RESERVED_THREAD_IDS = new Set(['__proto__', 'constructor', 'prototype'])
+
   function threadConflict(store, thread, sessionId, graph) {
-    const meta = store === undefined ? memoryThreads.get(thread) : store.threadMeta(thread)
+    if (RESERVED_THREAD_IDS.has(thread)) {
+      return `thread id "${thread}" uses a reserved value`
+    }
+    let meta
+    try {
+      meta = store === undefined ? memoryThreads.get(thread) : store.threadMeta(thread)
+    } catch (error) {
+      return error?.message ?? String(error)
+    }
     if (meta === undefined) return undefined
     if (typeof meta.graph === 'string' && graph !== undefined && meta.graph !== graph) {
       return `thread "${thread}" belongs to graph "${meta.graph}", not "${graph}"`
@@ -457,7 +465,7 @@ export function apply(ctx, config) {
   // --- graph registry -----------------------------------------------------------
   async function scan() {
     if (scanned) return scanned
-    scanned = (async () => {
+    const current = (async () => {
       const dir = new URL('./graphs/', import.meta.url)
       let files = []
       try {
@@ -469,9 +477,14 @@ export function apply(ctx, config) {
       }
       const sources = [
         ...files.map(file => ({ module: fileURLToPath(new URL(file, dir)) })),
-        ...extra.map(entry => ({ id: entry.id, module: entry.module })),
+        ...extra.map(entry => ({ id: entry?.id, module: entry?.module })),
       ]
       for (const source of sources) {
+        if (typeof source.module !== 'string' || source.module === '') {
+          const fallbackId = typeof source.id === 'string' && source.id !== '' ? source.id : '(invalid)'
+          registry.set(fallbackId, { id: fallbackId, error: new Error('graph config entry must specify a non-empty string `module`') })
+          continue
+        }
         let url
         try {
           url = source.module.startsWith('.')
@@ -493,7 +506,7 @@ export function apply(ctx, config) {
             build: module.build,
             // A graph may declare its own circuit-breaker budget; the run tool
             // and the caller can still override it.
-            ...(Number.isInteger(module.maxSteps) ? { maxSteps: module.maxSteps } : {}),
+            ...(Number.isInteger(module.maxSteps) && module.maxSteps >= 1 ? { maxSteps: module.maxSteps } : {}),
             // The DSH tools it needs, so the listing can say when this agent
             // cannot run it. LangGraph itself knows nothing about tool scope.
             ...(Array.isArray(module.tools) ? { tools: module.tools } : {}),
@@ -504,7 +517,11 @@ export function apply(ctx, config) {
       }
       return registry
     })()
-    return scanned
+    scanned = current
+    current.catch(() => {
+      if (scanned === current) scanned = undefined
+    })
+    return current
   }
 
   /** Resolve the model route for one call: explicit request, row config, then the deployment default. */
@@ -555,14 +572,29 @@ export function apply(ctx, config) {
       messages: { AIMessage, HumanMessage, SystemMessage, ToolMessage },
       /**
        * A LangChain chat model over this deployment's model route; supports `bindTools`.
-       * @param {{ provider?: string, model?: string, reasoningEffort?: string }} [options]
+       * @param {{ provider?: string, model?: string, reasoningEffort?: string, temperature?: number, maxTokens?: number }} [options]
        * @returns {DshChatModel} the model.
        */
       chatModel(options = {}) {
+        // Topology and thread-state reads only need the shape of the build, not
+        // an active model route; give build-only graphs an inert chat model so
+        // prebuilt ReAct graphs can still be inspected without `llm`.
+        if (buildOnly) {
+          return new DshChatModel({
+            async *stream() {
+              throw new Error('chatModel is unavailable in build-only mode')
+            },
+            route: { provider: 'build-only', model: 'build-only' },
+            ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
+            ...(options?.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+          })
+        }
         const route = resolveRoute(options)
         return new DshChatModel({
           stream: options2 => route.llm.stream(options2),
           route: { provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }) },
+          ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
+          ...(options?.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
           ...(agent === undefined ? {} : { sessionId: agent.id }),
           signal,
         })
@@ -640,7 +672,7 @@ export function apply(ctx, config) {
             if (chunk.type === 'text-delta') text += chunk.text
             else if (chunk.type === 'usage') usage = chunk.usage
             else if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
-              throw new Error(`model call failed: ${chunk.reason.failure.message}`)
+              throw new Error(`model call failed: ${chunk.reason.failure?.message ?? String(chunk.reason.failure ?? 'unknown error')}`)
             }
           }
           tracer?.finish(trace, {
@@ -977,7 +1009,23 @@ export function apply(ctx, config) {
     withThreadLock,
     getVisibleTools: exec => toolDefinitions(exec?.agent),
     getSessionId: exec => exec?.agent?.id,
-    getCwd: exec => exec?.agent?.cwd ?? exec?.cwd,
+    getCwd: async exec => {
+      const direct = exec?.agent?.cwd ?? exec?.cwd
+      if (typeof direct === 'string' && direct !== '') return direct
+      if (exec?.agent === undefined) return undefined
+      const workingDirectory = ctx.get('workingDirectory')
+      if (typeof workingDirectory?.ensure === 'function') {
+        try {
+          return await workingDirectory.ensure(exec.agent, exec.signal)
+        } catch {
+          return undefined
+        }
+      }
+      if (typeof workingDirectory?.get === 'function') {
+        return workingDirectory.get(exec.agent)
+      }
+      return undefined
+    },
     readStateOf: readComposedState,
     forgetResolved: id => resolveEntry.invalidate(id),
   })
@@ -1131,9 +1179,9 @@ export function apply(ctx, config) {
         ? args.checkpoint.trim()
         : undefined
       const config = {
-        recursionLimit: Number.isInteger(args?.maxSteps)
+        recursionLimit: Number.isInteger(args?.maxSteps) && args.maxSteps >= 1
           ? args.maxSteps
-          : Number.isInteger(maxSteps) ? maxSteps : recursionLimit,
+          : Number.isInteger(maxSteps) && maxSteps >= 1 ? maxSteps : recursionLimit,
         ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
         ...(thread === undefined ? {} : {
           configurable: {
@@ -1142,6 +1190,16 @@ export function apply(ctx, config) {
           },
         }),
         ...(signal === undefined ? {} : { signal }),
+      }
+
+      // `getState` synthesizes an empty snapshot for an unknown checkpoint id
+      // instead of failing, so verify any explicit checkpoint before running,
+      // regardless of whether `input` or `resume` was also provided.
+      if (checkpointed && requestedCheckpoint !== undefined && typeof compiled.checkpointer?.getTuple === 'function') {
+        const tuple = await compiled.checkpointer.getTuple(config).catch(() => undefined)
+        if (tuple === undefined) {
+          return { error: `checkpoint "${requestedCheckpoint}" was not found in thread "${thread}"` }
+        }
       }
 
       // An explicit `resume` answers an interrupt; an explicit `input` applies new input;
@@ -1156,22 +1214,22 @@ export function apply(ctx, config) {
         input = args.input
         mode = 'input'
       } else if (checkpointed && requestedThread !== undefined && typeof compiled.getState === 'function') {
-        // `getState` synthesizes an empty snapshot for an unknown checkpoint id
-        // instead of failing, so ask the saver whether that checkpoint exists.
-        if (requestedCheckpoint !== undefined && typeof compiled.checkpointer?.getTuple === 'function') {
-          const tuple = await compiled.checkpointer.getTuple(config).catch(() => undefined)
-          if (tuple === undefined) {
-            return { error: `checkpoint "${requestedCheckpoint}" was not found in thread "${thread}"` }
-          }
-        }
         let snapshot
         try {
           snapshot = await compiled.getState(config)
-        } catch (error) {
-          return { error: `checkpoint "${requestedCheckpoint}" was not found in thread "${thread}"` }
+        } catch {
+          return {
+            error: requestedCheckpoint === undefined
+              ? `thread "${thread}" state could not be read for graph "${id}"`
+              : `checkpoint "${requestedCheckpoint}" was not found in thread "${thread}"`,
+          }
         }
         if (snapshot === undefined) {
-          return { error: `checkpoint "${requestedCheckpoint}" was not found in thread "${thread}"` }
+          return {
+            error: requestedCheckpoint === undefined
+              ? `thread "${thread}" has no state for graph "${id}"`
+              : `checkpoint "${requestedCheckpoint}" was not found in thread "${thread}"`,
+          }
         }
         if (requestedCheckpoint !== undefined) {
           input = null
@@ -1201,9 +1259,11 @@ export function apply(ctx, config) {
       const interrupts = output?.__interrupt__
       const state = toJsonSafe(withoutInterrupts(output))
       let steps
-      if (typeof compiled.getState === 'function') {
+      if (thread !== undefined && typeof compiled.getState === 'function') {
         try {
-          const snapshot = await compiled.getState(config)
+          // Read the thread head (without any replay checkpoint_id) so replays
+          // report the new step count rather than the replayed snapshot's step.
+          const snapshot = await compiled.getState({ configurable: { thread_id: thread } })
           if (Number.isInteger(snapshot?.metadata?.step)) steps = snapshot.metadata.step
         } catch {
           // A non-checkpointed graph has no persisted step count.
@@ -1396,7 +1456,7 @@ export function apply(ctx, config) {
       const threads = store.listThreads({
         graph: typeof args?.graph === 'string' && args.graph.trim() !== '' ? args.graph.trim() : undefined,
         sessionId: args?.all === true ? undefined : sessionId,
-        ...(Number.isInteger(args?.limit) ? { limit: args.limit } : { limit: 25 }),
+        limit: Number.isInteger(args?.limit) && args.limit > 0 ? Math.min(args.limit, 200) : 25,
       })
       return { threads }
     }
@@ -1406,8 +1466,12 @@ export function apply(ctx, config) {
       if (store === undefined) return { error: 'threads are not durable in this profile: no storage domain is mounted' }
       const conflict = threadConflict(store, thread, sessionId, undefined)
       if (conflict !== undefined) return { error: conflict }
-      await withThreadLock(thread, () => store.forgetThreadRecords(thread))
-      return { deleted: thread }
+      return await withThreadLock(thread, async () => {
+        const recheck = threadConflict(store, thread, sessionId, undefined)
+        if (recheck !== undefined) return { error: recheck }
+        await store.forgetThreadRecords(thread)
+        return { deleted: thread }
+      })
     }
     if (action === 'topology') {
       const id = typeof args?.graph === 'string' ? args.graph.trim() : ''
@@ -1434,7 +1498,7 @@ export function apply(ctx, config) {
       if (conflict !== undefined) return { error: conflict }
       const { saver } = await ensureSaver()
       const { store: graphStore } = await ensureGraphStore()
-      const helpers = createHelpers(exec, undefined, graphStore)
+      const helpers = createHelpers(exec, undefined, graphStore, { buildOnly: true })
       const compiled = await compile(entry, saver, helpers, graphStore)
       if (typeof compiled.getState !== 'function' || compiled.checkpointer === undefined) {
         return { error: `graph "${id}" does not carry a checkpointer` }
@@ -1493,17 +1557,24 @@ export function apply(ctx, config) {
           return { error: `graph "${id}" cannot update state` }
         }
         const asNode = typeof args?.asNode === 'string' && args.asNode.trim() !== '' ? args.asNode.trim() : undefined
-        const updated = await withThreadLock(thread, () => compiled.updateState(checkpointConfig, values, asNode))
-        const newCheckpoint = updated?.configurable?.checkpoint_id
-        const snapshot = await compiled.getState(updated)
-        return {
-          graph: id,
-          thread,
-          checkpoint: newCheckpoint,
-          ...(checkpoint === '' ? {} : { editedFrom: checkpoint }),
-          values: toJsonSafe(withoutInterrupts(snapshot?.values ?? {})),
-          next: toJsonSafe(snapshot?.next ?? []),
-          hint: 'Replay the edit with `langgraph_run({ graph, thread, checkpoint })`.',
+        try {
+          const { updated, snapshot } = await withThreadLock(thread, async () => {
+            const nextConfig = await compiled.updateState(checkpointConfig, values, asNode)
+            const nextSnapshot = await compiled.getState(nextConfig)
+            return { updated: nextConfig, snapshot: nextSnapshot }
+          })
+          const newCheckpoint = updated?.configurable?.checkpoint_id
+          return {
+            graph: id,
+            thread,
+            checkpoint: newCheckpoint,
+            ...(checkpoint === '' ? {} : { editedFrom: checkpoint }),
+            values: toJsonSafe(withoutInterrupts(snapshot?.values ?? {})),
+            next: toJsonSafe(snapshot?.next ?? []),
+            hint: 'Replay the edit with `langgraph_run({ graph, thread, checkpoint })`.',
+          }
+        } catch (error) {
+          return { error: error?.message ?? String(error) }
         }
       }
 

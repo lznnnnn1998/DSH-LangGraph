@@ -78,35 +78,64 @@ function jsonValue(value) {
 /** @param {object} record - stored item. @returns {object} `Item` with Date timestamps. */
 function itemOf(record) {
   return {
-    value: record.value,
+    value: structuredClone(record.value),
     key: record.key,
-    namespace: record.namespace,
+    namespace: [...record.namespace],
     createdAt: new Date(record.createdAt),
     updatedAt: new Date(record.updatedAt),
   }
 }
 
-/** Read a dotted field path from a value. */
+/** Read a dotted field path from a value, inspecting own properties only. */
 function fieldOf(value, path) {
   let cursor = value
   for (const part of path.split('.')) {
-    if (cursor === null || typeof cursor !== 'object' || !(part in cursor)) return undefined
+    if (cursor === null || typeof cursor !== 'object' || !Object.prototype.hasOwnProperty.call(cursor, part)) {
+      return undefined
+    }
     cursor = cursor[part]
   }
   return cursor
 }
 
+/** Ordered comparison without JS null/string-to-number coercion traps. */
+function orderedPair(actual, operand) {
+  if (typeof actual === 'number' && typeof operand === 'number') {
+    return Number.isFinite(actual) && Number.isFinite(operand) ? [actual, operand] : undefined
+  }
+  if (typeof actual === 'string' && typeof operand === 'string') return [actual, operand]
+  return undefined
+}
+
 /** Compare one value against one filter operand, including the supported operators. */
 function matchesOperand(actual, expected) {
   if (expected !== null && typeof expected === 'object' && !Array.isArray(expected)) {
-    for (const [operator, operand] of Object.entries(expected)) {
-      if (operator === '$eq' && actual !== operand) return false
-      else if (operator === '$ne' && actual === operand) return false
-      else if (operator === '$gt' && !(actual > operand)) return false
-      else if (operator === '$gte' && !(actual >= operand)) return false
-      else if (operator === '$lt' && !(actual < operand)) return false
-      else if (operator === '$lte' && !(actual <= operand)) return false
-      else if (!operator.startsWith('$')) return false
+    const entries = Object.entries(expected)
+    if (entries.length === 0) return false
+    for (const [operator, operand] of entries) {
+      if (operator === '$eq') {
+        if (actual !== operand) return false
+      } else if (operator === '$ne') {
+        if (actual === operand) return false
+      } else if (operator === '$gt') {
+        const pair = orderedPair(actual, operand)
+        if (pair === undefined || !(pair[0] > pair[1])) return false
+      } else if (operator === '$gte') {
+        const pair = orderedPair(actual, operand)
+        if (pair === undefined || !(pair[0] >= pair[1])) return false
+      } else if (operator === '$lt') {
+        const pair = orderedPair(actual, operand)
+        if (pair === undefined || !(pair[0] < pair[1])) return false
+      } else if (operator === '$lte') {
+        const pair = orderedPair(actual, operand)
+        if (pair === undefined || !(pair[0] <= pair[1])) return false
+      } else if (operator === '$in') {
+        if (!Array.isArray(operand) || !operand.includes(actual)) return false
+      } else if (operator === '$nin') {
+        if (Array.isArray(operand) && operand.includes(actual)) return false
+      } else {
+        return false
+      }
     }
     return true
   }
@@ -223,9 +252,12 @@ export class DshStore extends BaseStore {
       } catch {
         continue
       }
-      if (operation.maxDepth !== undefined) namespace = namespace.slice(0, operation.maxDepth)
       const conditions = operation.matchConditions ?? []
       if (!conditions.every(condition => matchesPath(namespace, condition.path, condition.matchType))) continue
+      if (operation.maxDepth !== undefined) {
+        const depth = Number.isInteger(operation.maxDepth) ? Math.max(0, operation.maxDepth) : 0
+        namespace = namespace.slice(0, depth)
+      }
       namespaces.set(JSON.stringify(namespace), namespace)
     }
     const rows = [...namespaces.values()].sort((left, right) => left.join('/').localeCompare(right.join('/')))
