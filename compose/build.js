@@ -192,7 +192,7 @@ function addMapNodes(graph, plan, runner, Send) {
         __mapIndex: index,
       })
     })
-  })
+  }, [node.id])
 
   // Every item schedules the same join; LangGraph runs it once with the
   // aggregated state, and only then evaluates the spec's out-edges.
@@ -222,13 +222,14 @@ function connectEdges(graph, spec, langGraphStart, langGraphEnd, plans) {
     if (edges.some(edge => edge.when !== undefined)) {
       // Choice: guards are evaluated in the spec's edge order; the first match
       // wins. A spec with no match is a graph bug and fails the run.
+      const targets = [...new Set(edges.map(edge => targetOf(edge.to)))]
       graph.addConditionalEdges(source, state => {
         for (const edge of edges) {
           if (edge.when === undefined) continue
           if (evaluateGuard(edge.when, state)) return targetOf(edge.to)
         }
         throw new Error(`no outgoing edge matched at node "${node.id}"`)
-      })
+      }, targets)
     } else {
       // Sequence (one edge) or static fan-out (two or more): every successor
       // runs in the same superstep, and LangGraph joins them at a shared target.

@@ -71,7 +71,7 @@ export function build({ StateGraph, Annotation, START, END, interrupt, helpers }
     .addNode('skip', async () => ({ summary: 'rejected; nothing was written' }))
     .addEdge(START, 'draft')
     .addEdge('draft', 'approve')
-    .addConditionalEdges('approve', state => (state.approved ? 'write' : 'skip'))
+    .addConditionalEdges('approve', state => (state.approved ? 'write' : 'skip'), ['write', 'skip'])
     .addEdge('write', END)
     .addEdge('skip', END)
 }

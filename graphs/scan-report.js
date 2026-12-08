@@ -48,7 +48,7 @@ export function build({ StateGraph, Annotation, START, END, helpers }) {
     .addNode('large', async state => ({ verdict: 'large', report: `${state.count} files match ${state.pattern}` }))
     .addNode('small', async state => ({ verdict: 'small', report: `${state.count} files match ${state.pattern}` }))
     .addEdge(START, 'scan')
-    .addConditionalEdges('scan', state => (state.count > 5 ? 'large' : 'small'))
+    .addConditionalEdges('scan', state => (state.count > 5 ? 'large' : 'small'), ['large', 'small'])
     .addEdge('large', END)
     .addEdge('small', END)
 }

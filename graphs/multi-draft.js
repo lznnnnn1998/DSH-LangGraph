@@ -48,6 +48,11 @@ function textOf(message) {
   return String(content ?? '')
 }
 
+/** POSIX single-quote escaping so filenames cannot trigger shell expansion. */
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`
+}
+
 /** The candidate path for one attempt. */
 function candidateFor(template, index) {
   return template.includes('{n}') ? template.replace(/\{n\}/g, String(index)) : template
@@ -101,7 +106,7 @@ export async function build({ StateGraph, Annotation, START, END, helpers }) {
           attempts: [{ index: state.attempt, path: candidate, passed: false }],
         }
       }
-      const command = state.testCommand.replace(/\{candidate\}/g, candidate)
+      const command = state.testCommand.replaceAll('{candidate}', candidate)
       const output = await helpers.callTool('bash', { command: `(${command}) 2>&1; echo "__EXIT:$?"` })
       const exit = /__EXIT:(\d+)\s*$/.exec(output)
       const passed = exit?.[1] === '0'
@@ -117,13 +122,18 @@ export async function build({ StateGraph, Annotation, START, END, helpers }) {
         return { summary: `no candidate passed in ${state.attempt} attempt(s); kept ${state.attempts.map(item => item.path).join(', ')}` }
       }
       if (state.targetFile.trim() === '') return { summary: `candidate ${state.winner} passed` }
-      await helpers.callTool('bash', {
-        command: `cp -f ${JSON.stringify(state.winner)} ${JSON.stringify(state.targetFile)} 2>&1; echo "__EXIT:$?"`,
+      const copyOutput = await helpers.callTool('bash', {
+        command: `cp -f -- ${shellQuote(state.winner)} ${shellQuote(state.targetFile)} 2>&1; echo "__EXIT:$?"`,
       })
+      const copyExit = /__EXIT:(\d+)\s*$/.exec(copyOutput)
+      if (copyExit?.[1] !== '0') {
+        const detail = copyOutput.replace(/__EXIT:\d+\s*$/, '').trim()
+        throw new Error(`failed to copy ${state.winner} to ${state.targetFile}${detail === '' ? '' : `: ${detail}`}`)
+      }
       return { summary: `candidate ${state.winner} passed and was copied to ${state.targetFile}` }
     })
     .addEdge(START, 'draft')
     .addEdge('draft', 'check')
-    .addConditionalEdges('check', state => (state.passed || state.fatal || state.attempt >= state.drafts ? 'finalize' : 'draft'))
+    .addConditionalEdges('check', state => (state.passed || state.fatal || state.attempt >= state.drafts ? 'finalize' : 'draft'), ['finalize', 'draft'])
     .addEdge('finalize', END)
 }

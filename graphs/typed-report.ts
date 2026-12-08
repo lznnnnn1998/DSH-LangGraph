@@ -51,11 +51,11 @@ export function build({ StateGraph, Annotation, START, END, helpers }: GraphApi)
       files: `${state.count} files match ${state.pattern}`,
     }))
     .addEdge(START, 'scan')
-    .addConditionalEdges('scan', (state: { count: number }) => (state.count > 5 ? 'large' : 'small'))
+    .addConditionalEdges('scan', (state: { count: number }) => (state.count > 5 ? 'large' : 'small'), ['large', 'small'])
     .addEdge('large', END)
     .addEdge('small', END)
 }
 
 /** The module shape the plugin checks at load time. */
-const module: GraphModule = { id, description, input, build }
+const module: GraphModule = { id, description, tools, input, build }
 export default module

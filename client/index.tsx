@@ -189,7 +189,7 @@ function drawTopology(topology: TopologyPayload): Drawing {
     let path
     if (tx > sx) {
       path = `M ${sx} ${sy} C ${sx + bend} ${sy}, ${tx - bend} ${ty}, ${tx} ${ty}`
-    } else if (tx === sx) {
+    } else if (source.x === target.x) {
       // Same column: leave to the right and come into the target's top edge.
       const center = target.x + NODE_WIDTH / 2
       path = `M ${sx} ${sy} C ${sx + 70} ${sy}, ${center + 70} ${target.y - 28}, ${center} ${target.y}`

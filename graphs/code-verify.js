@@ -84,6 +84,6 @@ export async function build({ StateGraph, Annotation, START, END, helpers }) {
     }))
     .addEdge(START, 'write')
     .addEdge('write', 'verify')
-    .addConditionalEdges('verify', state => (state.passed || state.attempt >= state.maxAttempts ? 'report' : 'write'))
+    .addConditionalEdges('verify', state => (state.passed || state.attempt >= state.maxAttempts ? 'report' : 'write'), ['report', 'write'])
     .addEdge('report', END)
 }

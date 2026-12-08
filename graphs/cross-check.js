@@ -112,6 +112,6 @@ export async function build({ StateGraph, Annotation, START, END, helpers }) {
     .addEdge('frame', 'reference')
     .addEdge('reference', 'solve')
     .addEdge('solve', 'differ')
-    .addConditionalEdges('differ', state => (state.passed || state.round >= state.rounds ? 'report' : 'solve'))
+    .addConditionalEdges('differ', state => (state.passed || state.round >= state.rounds ? 'report' : 'solve'), ['report', 'solve'])
     .addEdge('report', END)
 }

@@ -50,6 +50,6 @@ export function build({ StateGraph, Annotation, START, END, interrupt, helpers }
     })
     .addNode('scan', async state => ({ listing: await helpers.callTool('glob', { pattern: state.pattern }) }))
     .addEdge(START, 'confirm')
-    .addConditionalEdges('confirm', state => (state.approved ? 'scan' : END))
+    .addConditionalEdges('confirm', state => (state.approved ? 'scan' : END), ['scan', END])
     .addEdge('scan', END)
 }

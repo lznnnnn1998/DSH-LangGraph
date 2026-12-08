@@ -98,6 +98,6 @@ export async function build({ StateGraph, Annotation, START, END, helpers }) {
     .addEdge(START, 'think')
     .addEdge('think', 'build')
     .addEdge('build', 'check')
-    .addConditionalEdges('check', state => (state.passed || state.round >= state.maxRounds ? 'report' : 'build'))
+    .addConditionalEdges('check', state => (state.passed || state.round >= state.maxRounds ? 'report' : 'build'), ['report', 'build'])
     .addEdge('report', END)
 }

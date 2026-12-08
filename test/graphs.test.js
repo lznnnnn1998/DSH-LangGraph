@@ -302,8 +302,29 @@ test('multi-draft copies the winner only when a target is named', async () => {
     'multi-draft-copy',
   )
   assert.equal(commands.length, 2)
-  assert.match(commands[1], /cp -f "candidate-1\.py" "solution\.py"/)
+  assert.match(commands[1], /cp -f -- 'candidate-1\.py' 'solution\.py'/)
   assert.equal(state.summary, 'candidate candidate-1.py passed and was copied to solution.py')
+})
+
+test('multi-draft safely single-quotes targetFile and reports a failed copy', async () => {
+  const commands = []
+  const helpers = {
+    ...fakeCoder(),
+    async callTool(name, args) {
+      commands.push(args.command)
+      return commands.length === 1 ? '__EXIT:0' : 'cp: permission denied\n__EXIT:1'
+    },
+  }
+  await assert.rejects(
+    run(
+      await buildMultiDraft({ ...langgraph, helpers }),
+      { task: 'build it', testCommand: 'python3 check.py {candidate}', drafts: 1, targetFile: "$(touch pwned)'s.py" },
+      'multi-draft-copy-fail',
+    ),
+    /failed to copy candidate-1\.py/,
+  )
+  assert.equal(commands.length, 2)
+  assert.ok(commands[1].includes("'$(touch pwned)'\\''s.py'"), `expected single-quoted path, got: ${commands[1]}`)
 })
 
 test('multi-draft refuses a test command without the candidate placeholder', async () => {

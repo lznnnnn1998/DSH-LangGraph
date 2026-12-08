@@ -76,12 +76,13 @@ export function build({ StateGraph, Annotation, START, END, Send, helpers }) {
           + `FILE ${state.file}:\n${String(content).slice(0, 12000)}`,
           { temperature: 0 },
         )
-        const parsed = firstObject(asked.text) ?? {}
+        const parsed = firstObject(asked.text)
+        const obj = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
         const row = { file: state.file }
         if (state.fields.length === 0) {
-          Object.assign(row, parsed)
+          Object.assign(row, obj, { file: state.file })
         } else {
-          for (const field of state.fields) row[field] = parsed[field] ?? ''
+          for (const field of state.fields) row[field] = obj[field] ?? ''
         }
         return { rows: [row] }
       } catch (error) {
@@ -94,10 +95,11 @@ export function build({ StateGraph, Annotation, START, END, Send, helpers }) {
         .filter(key => key !== 'file')
         .sort((left, right) => (left === 'error' ? 1 : 0) - (right === 'error' ? 1 : 0))
       const cell = value => String(value ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
+      const columns = ['file', ...keys]
       const lines = [
-        `| file | ${keys.join(' | ')} |`,
-        `|---|${keys.map(() => '---').join('|')}|`,
-        ...rows.map(row => `| ${cell(row.file)} | ${keys.map(key => cell(row[key])).join(' | ')} |`),
+        `| ${columns.join(' | ')} |`,
+        `|${columns.map(() => '---').join('|')}|`,
+        ...rows.map(row => `| ${columns.map(column => cell(row[column])).join(' | ')} |`),
       ]
       return { table: `${lines.join('\n')}\n` }
     })
