@@ -62,7 +62,14 @@ export function resolveValue(value, state) {
   if (Array.isArray(value)) return value.map(item => resolveValue(item, state))
   if (isPlainObject(value)) {
     const resolved = {}
-    for (const [key, item] of Object.entries(value)) resolved[key] = resolveValue(item, state)
+    for (const [key, item] of Object.entries(value)) {
+      Object.defineProperty(resolved, key, {
+        value: resolveValue(item, state),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
     return resolved
   }
   return value
@@ -254,7 +261,9 @@ export function deepEqual(left, right) {
 /** JSON with object keys sorted, so equal specs produce equal text. */
 export function stableStringify(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(item => stableStringify(item)).join(',')}]`
-  const keys = Object.keys(value).sort()
+  if (Array.isArray(value)) {
+    return `[${value.map(item => (item === undefined ? 'null' : stableStringify(item))).join(',')}]`
+  }
+  const keys = Object.keys(value).filter(key => value[key] !== undefined).sort()
   return `{${keys.map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`
 }

@@ -19,6 +19,7 @@ import {
   MAP_BODY_KINDS,
   NODE_FIELDS,
   NODE_KINDS,
+  POLLUTION_KEYS,
   REDUCERS,
   START,
   STATE_TYPES,
@@ -531,6 +532,80 @@ export function validateSpec(input, options = {}) {
     fail(path, `tool "${name}" is not visible to this agent`, [...visibleTools].sort().join(' | ') || 'no tools')
   }
 
+  /** Check one tool argument value (possibly containing nested `$state` refs) against its JSON Schema. */
+  function checkToolArgValue(value, propSchema, path, toolName, argKey) {
+    if (hasStateKey(value)) {
+      const ref = isPlainObject(value) && typeof value.$state === 'string' ? value.$state : undefined
+      const expected = isPlainObject(propSchema) && typeof propSchema.type === 'string' ? propSchema.type : undefined
+      if (ref !== undefined && expected !== undefined && !ref.includes('.')) {
+        const field = stateFields.get(ref)
+        const fits = field === undefined || field.type === 'json'
+          ? true
+          : expected === 'string'
+            ? field.type === 'string'
+            : expected === 'number' || expected === 'integer'
+              ? field.type === 'number'
+              : expected === 'boolean'
+                ? field.type === 'boolean'
+                : expected === 'array'
+                  ? field.type === 'string[]' || field.type === 'number[]'
+                  : true
+        if (!fits) {
+          fail(path, `state reference "${ref}" is ${field.type}, but tool "${toolName}" expects ${expected}`, expected, 'A $state reference must match the tool argument type; use a field of the expected type.')
+        }
+      }
+      return
+    }
+    if (!isPlainObject(propSchema)) return
+    if (findStateKey(value) === undefined) {
+      for (const problem of validateSchemaValue(value, propSchema, path)) {
+        fail(path, problem, undefined, `Argument "${argKey}" of tool "${toolName}" does not match the tool's schema.`)
+      }
+      return
+    }
+    if (propSchema.type !== undefined) {
+      const types = Array.isArray(propSchema.type) ? propSchema.type : [propSchema.type]
+      if (!types.some(type => matchesSchemaType(value, type))) {
+        fail(path, `${path}: expected ${types.join(' | ')}`, types.join(' | '), `Argument "${argKey}" of tool "${toolName}" does not match the tool's schema.`)
+        return
+      }
+    }
+    if (Array.isArray(value)) {
+      if (Number.isInteger(propSchema.minItems) && value.length < propSchema.minItems) {
+        fail(path, `${path}: expected at least ${propSchema.minItems} items`)
+      }
+      if (Number.isInteger(propSchema.maxItems) && value.length > propSchema.maxItems) {
+        fail(path, `${path}: expected at most ${propSchema.maxItems} items`)
+      }
+      if (isPlainObject(propSchema.items)) {
+        value.forEach((item, index) => checkToolArgValue(item, propSchema.items, `${path}[${index}]`, toolName, argKey))
+      }
+      return
+    }
+    if (isPlainObject(value)) {
+      const nestedRequired = Array.isArray(propSchema.required) ? propSchema.required.filter(key => typeof key === 'string') : []
+      const nestedProps = isPlainObject(propSchema.properties) ? propSchema.properties : {}
+      for (const reqKey of nestedRequired) {
+        if (!Object.prototype.hasOwnProperty.call(value, reqKey)) {
+          fail(path, `${path}.${reqKey}: required`)
+        }
+      }
+      if (propSchema.additionalProperties === false) {
+        for (const subKey of Object.keys(value)) {
+          if (!Object.prototype.hasOwnProperty.call(nestedProps, subKey)) {
+            fail(`${path}.${subKey}`, `${path}.${subKey}: unexpected property`)
+          }
+        }
+      }
+      for (const [subKey, subVal] of Object.entries(value)) {
+        const subSchema = Object.prototype.hasOwnProperty.call(nestedProps, subKey)
+          ? nestedProps[subKey]
+          : isPlainObject(propSchema.additionalProperties) ? propSchema.additionalProperties : undefined
+        checkToolArgValue(subVal, subSchema, `${path}.${subKey}`, toolName, argKey)
+      }
+    }
+  }
+
   /** Check a tool node's args against the visible tool's own JSON schema. */
   function checkToolArgs(toolName, args, path) {
     const schema = toolSchemas.get(toolName)
@@ -550,33 +625,10 @@ export function validateSpec(input, options = {}) {
       }
     }
     for (const [key, value] of Object.entries(args)) {
-      const propSchema = properties[key]
-      if (hasStateKey(value)) {
-        const ref = isPlainObject(value) && typeof value.$state === 'string' ? value.$state : undefined
-        const expected = isPlainObject(propSchema) && typeof propSchema.type === 'string' ? propSchema.type : undefined
-        if (ref !== undefined && expected !== undefined && !ref.includes('.')) {
-          const field = stateFields.get(ref)
-          const fits = field === undefined || field.type === 'json'
-            ? true
-            : expected === 'string'
-              ? field.type === 'string'
-              : expected === 'number' || expected === 'integer'
-                ? field.type === 'number'
-                : expected === 'boolean'
-                  ? field.type === 'boolean'
-                  : expected === 'array'
-                    ? field.type === 'string[]' || field.type === 'number[]'
-                    : true
-          if (!fits) {
-            fail(`${path}.${key}`, `state reference "${ref}" is ${field.type}, but tool "${toolName}" expects ${expected}`, expected, 'A $state reference must match the tool argument type; use a field of the expected type.')
-          }
-        }
-        continue
-      }
-      if (!isPlainObject(propSchema)) continue
-      for (const problem of validateSchemaValue(value, propSchema, `${path}.${key}`)) {
-        fail(`${path}.${key}`, problem, undefined, `Argument "${key}" of tool "${toolName}" does not match the tool's schema.`)
-      }
+      const propSchema = Object.prototype.hasOwnProperty.call(properties, key)
+        ? properties[key]
+        : isPlainObject(schema.additionalProperties) ? schema.additionalProperties : undefined
+      checkToolArgValue(value, propSchema, `${path}.${key}`, toolName, key)
     }
   }
 
@@ -695,6 +747,10 @@ export function validateSpec(input, options = {}) {
         fail(path, `"${name}" is reserved by LangGraph`)
         continue
       }
+      if (POLLUTION_KEYS.includes(name)) {
+        fail(path, `"${name}" is a reserved property name`)
+        continue
+      }
       if (!isPlainObject(field)) {
         fail(path, 'a state field must be an object', '{ "type", "default", "reducer"? }')
         continue
@@ -749,6 +805,10 @@ export function validateSpec(input, options = {}) {
       }
       if (node.id === '__start__' || node.id === '__end__' || node.id === '__interrupt__') {
         fail(`${path}.id`, `"${node.id}" is reserved by LangGraph`)
+        return
+      }
+      if (POLLUTION_KEYS.includes(node.id)) {
+        fail(`${path}.id`, `"${node.id}" is a reserved property name`)
         return
       }
       if (nodes.has(node.id)) {

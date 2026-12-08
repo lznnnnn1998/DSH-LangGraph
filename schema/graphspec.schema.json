@@ -14,6 +14,8 @@
   "properties": {
     "$schema": {
       "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
       "description": "Optional. Points an editor at this schema; the compiler ignores it. Use https://raw.githubusercontent.com/lznnnnn1998/DSH-LangGraph/main/schema/graphspec.schema.json."
     },
     "ir": {
@@ -35,7 +37,17 @@
       "minProperties": 1,
       "maxProperties": 64,
       "propertyNames": {
-        "pattern": "^(?!__(interrupt|start|end)$)[^\\s.]+$"
+        "pattern": "^[^\\s.]+$",
+        "not": {
+          "enum": [
+            "__interrupt__",
+            "__start__",
+            "__end__",
+            "__proto__",
+            "constructor",
+            "prototype"
+          ]
+        }
       },
       "additionalProperties": {
         "$ref": "#/$defs/stateField"
@@ -106,7 +118,10 @@
           "END",
           "__start__",
           "__end__",
-          "__interrupt__"
+          "__interrupt__",
+          "__proto__",
+          "constructor",
+          "prototype"
         ]
       },
       "description": "A node id. \"START\" and \"END\" are edges, not nodes."
@@ -179,8 +194,17 @@
           "type": "object",
           "additionalProperties": true,
           "not": {
-            "required": [
-              "op"
+            "anyOf": [
+              {
+                "required": [
+                  "op"
+                ]
+              },
+              {
+                "required": [
+                  "$state"
+                ]
+              }
             ]
           }
         }
@@ -689,7 +713,8 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "\\S"
           },
           "uniqueItems": true,
           "description": "Tool names the agent may call; each must be visible to the calling session."
@@ -920,7 +945,8 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "\\S"
           },
           "uniqueItems": true,
           "description": "Tool names the agent may call; each must be visible to the calling session."

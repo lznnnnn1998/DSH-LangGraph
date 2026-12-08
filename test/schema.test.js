@@ -82,10 +82,39 @@ test('the schema rejects what the compiler rejects', () => {
       }],
       edges: [{ from: 'START', to: 'scan' }],
     }),
+    'reserved LangGraph state field __interrupt__': baseSpec({
+      state: { __interrupt__: { type: 'string', default: '' } },
+    }),
+    'reserved LangGraph state field __start__': baseSpec({
+      state: { __start__: { type: 'string', default: '' } },
+    }),
+    'prototype-pollution state field constructor': baseSpec({
+      state: { constructor: { type: 'string', default: '' } },
+    }),
+    'prototype-pollution node id': baseSpec({
+      nodes: [{ id: 'prototype', do: 'set', values: { note: 'done' } }],
+      edges: [{ from: 'START', to: 'prototype' }],
+    }),
+    'malformed $state guard operand': baseSpec({
+      edges: [
+        { from: 'START', to: 'write_note' },
+        { from: 'write_note', to: 'END', when: { op: 'eq', args: [{ $state: 123 }, 'done'] } },
+      ],
+    }),
+    'empty $schema string': baseSpec({ $schema: '' }),
+    'whitespace-only agent tool': baseSpec({
+      nodes: [{ id: 'a', do: 'agent', prompt: ['go'], tools: ['   '], out: { note: 'text' } }],
+      edges: [{ from: 'START', to: 'a' }],
+    }),
   }
   for (const [label, spec] of Object.entries(cases)) {
     assert.equal(validate(spec), false, `schema accepted: ${label}`)
   }
+  // A field merely prefixed like `__interrupt` (without trailing `__`) is not reserved.
+  assert.equal(validate(baseSpec({
+    state: { __interrupt: { type: 'string', default: '' } },
+    nodes: [{ id: 'write_note', do: 'set', values: { __interrupt: 'ok' } }],
+  })), true)
 })
 
 test('$schema is editor metadata, not part of the graph', () => {

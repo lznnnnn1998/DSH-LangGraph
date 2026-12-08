@@ -45,8 +45,12 @@ export function createRunner(api) {
     const patch = {}
     for (const [field, kind] of Object.entries(node.out ?? {})) {
       if (kind === 'json' && parsed !== undefined) patch[field] = parsed
-      else if (kind === 'text' && parsed !== undefined && typeof parsed === 'string') patch[field] = parsed
-      else patch[field] = transform(base, kind)
+      else if (kind === 'text' && typeof parsed === 'string') patch[field] = parsed
+      else if (kind === 'bool' && typeof parsed === 'boolean') patch[field] = parsed
+      else if (kind === 'number' && typeof parsed === 'number' && Number.isFinite(parsed)) patch[field] = parsed
+      else if ((kind === 'lines' || kind === 'first' || kind === 'count') && Array.isArray(parsed)) {
+        patch[field] = transform(parsed, kind)
+      } else patch[field] = transform(base, kind)
     }
     return patch
   }

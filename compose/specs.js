@@ -124,6 +124,15 @@ export class SpecStore {
     const contentId = specId(spec)
     let id = contentId
     let existing = this.specs.get(id)
+    if (existing === undefined) {
+      // If an earlier owner deleted the plain content id, a second session that
+      // already holds a session-scoped copy stays idempotent on that id.
+      const scopedId = sessionSpecId(contentId, sessionId)
+      const scopedExisting = this.specs.get(scopedId)
+      if (scopedExisting !== undefined && (scopedExisting.sessionId ?? null) === sessionId) {
+        return { id: scopedId, created: false }
+      }
+    }
     if (existing !== undefined && (existing.sessionId ?? null) !== sessionId) {
       // Content ids are shared by construction. A second session gets its own
       // deterministic id instead of taking the first session's record.

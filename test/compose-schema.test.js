@@ -407,3 +407,66 @@ test('hints how to build a string[] for a map and warns about a bool gate with l
   assert.equal(gateResult.ok, true)
   assert.ok(gateResult.warnings.some(warning => warning.code === 'gate-bool-options'))
 })
+
+test('rejects prototype-pollution keys as state field names and node ids', () => {
+  const protoField = JSON.parse(
+    '{"ir":1,"state":{"__proto__":{"type":"json","default":{}},"ok":{"type":"string","default":""}},"nodes":[{"id":"one","do":"set","values":{"ok":"hi"}}],"edges":[{"from":"START","to":"one"},{"from":"one","to":"END"}]}',
+  )
+  assert.ok(hasPath(errorsOf(protoField), 'state.__proto__'))
+
+  const ctorField = clone(minimal())
+  ctorField.state.constructor = { type: 'string', default: '' }
+  assert.ok(hasPath(errorsOf(ctorField), 'state.constructor'))
+
+  const protoNode = clone(minimal())
+  protoNode.nodes[0].id = 'prototype'
+  protoNode.edges = [{ from: 'START', to: 'prototype' }, { from: 'prototype', to: 'END' }]
+  assert.ok(hasPath(errorsOf(protoNode), 'nodes[0].id'))
+})
+
+test('validates nested $state references inside tool arguments against the tool schema', () => {
+  const definition = {
+    name: 'batch',
+    parameters: {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: { type: 'string' } },
+        opts: {
+          type: 'object',
+          properties: { target: { type: 'string' }, retries: { type: 'integer' } },
+          required: ['target'],
+          additionalProperties: false,
+        },
+      },
+      required: ['items', 'opts'],
+      additionalProperties: false,
+    },
+  }
+  const spec = {
+    ir: 1,
+    state: {
+      file: { type: 'string', default: 'a.js' },
+      count: { type: 'number', default: 2 },
+      result: { type: 'string', default: '' },
+    },
+    nodes: [{
+      id: 'run',
+      do: 'tool',
+      tool: 'batch',
+      args: {
+        items: [{ $state: 'file' }, 'b.js'],
+        opts: { target: { $state: 'file' }, retries: { $state: 'count' } },
+      },
+      out: { result: 'text' },
+    }],
+    edges: [{ from: 'START', to: 'run' }, { from: 'run', to: 'END' }],
+  }
+  const ok = validateSpec(spec, { tools: [definition] })
+  assert.equal(ok.ok, true, JSON.stringify(ok.errors))
+
+  const badType = clone(spec)
+  badType.nodes[0].args.items = [{ $state: 'count' }]
+  const bad = validateSpec(badType, { tools: [definition] })
+  assert.equal(bad.ok, false)
+  assert.ok(bad.errors.some(error => error.path === 'nodes[0].args.items[0]' && /expects string/.test(error.message)))
+})

@@ -313,3 +313,31 @@ test('keeps a fan-out field mergeable when the reducer is append', () => {
   const graph = buildSpecGraph({ ...langgraph, helpers: {} }, spec)
   assert.equal(typeof graph.compile, 'function')
 })
+
+test('applies parsed structured model output to bool and number transforms even when fenced', async () => {
+  const spec = {
+    ir: 1,
+    state: {
+      ok: { type: 'boolean', default: false },
+      score: { type: 'number', default: 0 },
+    },
+    nodes: [
+      { id: 'flag', do: 'model', prompt: ['flag'], schema: { type: 'boolean' }, out: { ok: 'bool' } },
+      { id: 'rate', do: 'model', prompt: ['rate'], schema: { type: 'number' }, out: { score: 'number' } },
+    ],
+    edges: [
+      { from: 'START', to: 'flag' },
+      { from: 'flag', to: 'rate' },
+      { from: 'rate', to: 'END' },
+    ],
+  }
+  const compiled = compileSpec(spec, {
+    async callModel(prompt) {
+      if (prompt.startsWith('flag')) return { text: '```json\ntrue\n```' }
+      return { text: '```json\n42\n```' }
+    },
+  })
+  const state = await compiled.invoke({}, { configurable: { thread_id: 'fenced-primitives' } })
+  assert.equal(state.ok, true)
+  assert.equal(state.score, 42)
+})

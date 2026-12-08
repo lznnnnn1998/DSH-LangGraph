@@ -96,6 +96,12 @@ test('the same content is idempotent per owner and session-scoped for another', 
   assert.deepEqual(store.getSpec(other.id, 'session-2'), spec)
   assert.equal(store.getSpec(first.id, 'session-2'), undefined)
   assert.deepEqual(store.getSpec(first.id, 'session-1'), spec)
+
+  // Deleting the first owner's record does not cause the second owner to save a duplicate.
+  await store.deleteSpec(first.id, 'session-1')
+  const otherAgain = await store.save(spec, { sessionId: 'session-2' })
+  assert.deepEqual(otherAgain, { id: other.id, created: false })
+  assert.equal(store.count('session-2'), 1)
 })
 
 test('lists newest first and honours the limit', async () => {

@@ -33,13 +33,16 @@ export const TRANSFORMS = Object.freeze(['text', 'lines', 'json', 'bool', 'numbe
 /** Guard operators. There is no expression string and no `eval`. */
 export const GUARD_OPS = Object.freeze(['eq', 'ne', 'in', 'gt', 'gte', 'lt', 'lte', 'exists', 'and', 'or', 'not'])
 
+/** Property names that mutate prototypes or clash with Object.prototype. */
+export const POLLUTION_KEYS = Object.freeze(['__proto__', 'constructor', 'prototype'])
+
 /** Hard budgets. A spec past these is rejected, never truncated. */
 export const LIMITS = Object.freeze({
   nodes: 64,
   edges: 128,
   stateFields: 64,
   specBytes: 256 * 1024,
-  defaultMaxSteps: 25,
+  defaultMaxSteps: 200,
   maxSteps: 200,
   defaultMapItems: 50,
   maxMapItems: 100,

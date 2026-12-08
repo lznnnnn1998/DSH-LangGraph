@@ -24,6 +24,7 @@ import {
   MAP_BODY_KINDS,
   NODE_FIELDS,
   NODE_KINDS,
+  POLLUTION_KEYS,
   REDUCERS,
   START,
   STATE_TYPES,
@@ -74,7 +75,7 @@ function fieldSchema(field, kind) {
     case 'tools':
       return {
         type: 'array',
-        items: { type: 'string', minLength: 1 },
+        items: { type: 'string', minLength: 1, pattern: '\\S' },
         uniqueItems: true,
         description: 'Tool names the agent may call; each must be visible to the calling session.',
       }
@@ -220,7 +221,7 @@ export function buildSchema() {
     nodeId: {
       type: 'string',
       pattern: '^\\S+$',
-      not: { enum: [START, END, '__start__', '__end__', '__interrupt__'] },
+      not: { enum: [START, END, '__start__', '__end__', '__interrupt__', ...POLLUTION_KEYS] },
       description: `A node id. "${START}" and "${END}" are edges, not nodes.`,
     },
     stateRef: {
@@ -249,7 +250,11 @@ export function buildSchema() {
         { $ref: '#/$defs/stateRef' },
         { type: ['string', 'number', 'boolean', 'null'] },
         { type: 'array' },
-        { type: 'object', additionalProperties: true, not: { required: ['op'] } },
+        {
+          type: 'object',
+          additionalProperties: true,
+          not: { anyOf: [{ required: ['op'] }, { required: ['$state'] }] },
+        },
       ],
     },
     guard: guardSchema(),
@@ -290,6 +295,8 @@ export function buildSchema() {
     properties: {
       $schema: {
         type: 'string',
+        minLength: 1,
+        pattern: '\\S',
         description: `Optional. Points an editor at this schema; the compiler ignores it. Use ${SCHEMA_ID}.`,
       },
       ir: { const: IR_VERSION, description: 'IR version this spec is written for.' },
@@ -299,7 +306,10 @@ export function buildSchema() {
         type: 'object',
         minProperties: 1,
         maxProperties: LIMITS.stateFields,
-        propertyNames: { pattern: '^(?!__(interrupt|start|end)$)[^\\s.]+$' },
+        propertyNames: {
+          pattern: '^[^\\s.]+$',
+          not: { enum: ['__interrupt__', '__start__', '__end__', ...POLLUTION_KEYS] },
+        },
         additionalProperties: { $ref: '#/$defs/stateField' },
         description: 'The ledger every node reads and writes.',
       },

@@ -10,26 +10,6 @@
 import { END, START } from './constants.js'
 import { hasStateKey, isPlainObject } from './template.js'
 
-/** Group edges by source, keeping the spec's edge order. */
-function groupBySource(spec) {
-  const outgoing = new Map()
-  for (const edge of spec.edges ?? []) {
-    if (!outgoing.has(edge.from)) outgoing.set(edge.from, [])
-    outgoing.get(edge.from).push(edge)
-  }
-  return outgoing
-}
-
-/** Group edges by target. */
-function groupByTarget(spec) {
-  const incoming = new Map()
-  for (const edge of spec.edges ?? []) {
-    if (!incoming.has(edge.to)) incoming.set(edge.to, [])
-    incoming.get(edge.to).push(edge)
-  }
-  return incoming
-}
-
 /** Breadth-first reachability over `outgoing` edges. */
 function reachable(outgoing, starts) {
   const seen = new Set(starts)
@@ -277,7 +257,7 @@ export function lintWarnings(spec, analysis) {
       warn(`nodes.${members[0]}`, 'cycle has no numeric counter; it may never terminate', 'cycle-counter')
     }
     if (spec.maxSteps === undefined) {
-      warn('maxSteps', 'cycle relies on the default 25-step budget; set maxSteps explicitly', 'cycle-budget')
+      warn('maxSteps', 'cycle relies on the run\'s default circuit breaker; set maxSteps explicitly', 'cycle-budget')
     }
   }
 
