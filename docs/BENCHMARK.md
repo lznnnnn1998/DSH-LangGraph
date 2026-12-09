@@ -5,10 +5,9 @@
 `deepseek-harness` checkout · **Model:** DeepSeek-V4.1-Flash (`deepseek-flash`) on every
 harness · **Host:** one macOS machine.
 
-Two public benchmarks and one case study. The benchmarks compare the stock DSH ordinary
-loop, the plugin's ordinary loop (`1.6.1` and `1.7.2`), and Claude Code on identical tasks
-with the same model; the case study shows what a composed graph costs when a human signature
-is part of the work. This is a directional comparison, not a leaderboard.
+Two public benchmarks comparing the stock DSH ordinary loop, the plugin's ordinary loop
+(`1.6.1` and `1.7.2`), and Claude Code on identical tasks with the same model. This is a
+directional comparison, not a leaderboard.
 
 ## LiveCodeBench
 
@@ -87,25 +86,6 @@ file. Steps of one problem are sequential; different problems run in parallel.
 - Claude Code's lower rate is mostly chain effects: its first failure in a problem tends to
   take the rest of that problem with it.
 
-## Case study: a 12-topic brief
-
-A real DSH Web session (recorded during the `1.6.1` baseline as the demo video): read 12
-topic files, extract one Topic / Claim / Risk row per file, draft an outline, pause for a
-human, then write the brief. It is the one place where a composed graph was compared
-against the loop on the same work.
-
-| Approach | Wall | Steps | Tokens | Result |
-|---|---:|---:|---:|---|
-| Ordinary loop + native question | 53s | 7 | 124K | correct 12-row brief |
-| Coarse agent graph + gate | 1m38s | 17 | 462K | correct after a manual heading fix |
-| Fine map graph + gate | 55s | 9 | 226K | correct 12 rows; gate/resume |
-
-The fine graph is two 12-item maps (read + extract), an outline model, a human gate, a
-compose model and a write. It is slower than the ordinary loop by ~2s, uses ~1.8× the
-reported tokens, and is about **half** the coarse agent graph. It is the first shape where
-the explicit fan-out, the human signature and the durable thread start to earn their
-overhead — and even there the loop is cheaper in tokens.
-
 ## What this says
 
 - **The plugin does not slow down ordinary work.** On `1.7.2` it matched stock DSH on
@@ -115,8 +95,6 @@ overhead — and even there the loop is cheaper in tokens.
   in `1.7.2` (30 LiveCodeBench + 291 SciCode sub-steps), `langgraph_*` tools were called
   **0 times**. Neither benchmark has a seam the graph tools are for — no unknown fan-out,
   no human signature, no pause across a restart — so the ordinary loop stayed the default.
-- **A graph is a seam tax.** In the 12-topic case the loop is still cheapest; the graph buys
-  an explicit, resumable seam at a token cost. Reach for one when that seam is the work.
 
 ## Threats to validity
 
@@ -136,9 +114,9 @@ One run per cell, one model, one host.
   `1.7.2`), whereas the Claude Code arm was limited to file tools and `python3` via
   `--allowedTools`.
 - **Chaining and accounting:** SciCode sub-steps are chained so an early failure cascades;
-  three `1.6.1` LiveCodeBench cells were re-run after a budget change; the case study is
-  one Web session; token accounting differs by harness and includes cache reads. Treat
-  differences of a few tasks or steps as noise.
+  three `1.6.1` LiveCodeBench cells were re-run after a budget change; token accounting
+  differs by harness and includes cache reads. Treat differences of a few tasks or steps
+  as noise.
 
 ## Data and method
 
