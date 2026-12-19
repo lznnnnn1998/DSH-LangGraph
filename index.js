@@ -16,6 +16,7 @@
  * @module dsh-langgraph
  */
 
+import { randomBytes } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as langgraph from '@langchain/langgraph'
@@ -209,6 +210,75 @@ function boundedValues(values, output) {
   return safe
 }
 
+/** Compile `config.gatedTools` entries into monotonic tool-guard matchers. */
+function compileGatedRules(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) return []
+  return raw.map((entry, index) => {
+    if (typeof entry === 'string') {
+      const tool = entry.trim()
+      if (tool === '') throw new Error(`config.gatedTools[${index}] must be a non-empty tool name`)
+      return { tool }
+    }
+    if (entry === null || typeof entry !== 'object' || typeof entry.tool !== 'string' || entry.tool.trim() === '') {
+      throw new Error(`config.gatedTools[${index}] must be a tool name or { tool, arg?, match?, graph?, reason? }`)
+    }
+    let pattern
+    if (entry.match !== undefined) {
+      if (typeof entry.match !== 'string' || entry.match === '') {
+        throw new Error(`config.gatedTools[${index}].match must be a non-empty regex string`)
+      }
+      pattern = new RegExp(entry.match)
+    }
+    const arg = typeof entry.arg === 'string' && entry.arg.trim() !== '' ? entry.arg.trim() : undefined
+    const graph = typeof entry.graph === 'string' && entry.graph.trim() !== '' ? entry.graph.trim() : undefined
+    const reason = typeof entry.reason === 'string' && entry.reason.trim() !== '' ? entry.reason.trim() : undefined
+    return {
+      tool: entry.tool.trim(),
+      ...(arg === undefined ? {} : { arg }),
+      ...(pattern === undefined ? {} : { pattern, matchSource: entry.match }),
+      ...(graph === undefined ? {} : { graph }),
+      ...(reason === undefined ? {} : { reason }),
+    }
+  })
+}
+
+/** Return the first gated-tool rule matching one DSH tool execution, or undefined. */
+function matchGatedRule(rules, execution) {
+  for (const rule of rules) {
+    if (rule.tool !== execution.name) continue
+    if (rule.pattern === undefined) return rule
+    const args = execution.arguments
+    let text
+    if (rule.arg !== undefined) {
+      if (args === null || typeof args !== 'object') continue
+      const val = args[rule.arg]
+      if (val === undefined || val === null) continue
+      text = typeof val === 'string' ? val : JSON.stringify(val)
+    } else {
+      try {
+        text = typeof args === 'string' ? args : JSON.stringify(args ?? {})
+      } catch {
+        text = String(args ?? '')
+      }
+    }
+    if (rule.pattern.test(text)) return rule
+  }
+  return undefined
+}
+
+/** Format active gated-tool rules for the model-facing system prompt. */
+function formatGatedGuidance(gatedRules) {
+  if (!Array.isArray(gatedRules) || gatedRules.length === 0) return undefined
+  const lines = gatedRules.map(rule => {
+    const scope = rule.matchSource === undefined
+      ? `\`${rule.tool}\``
+      : `\`${rule.tool}\` (${rule.arg === undefined ? 'args' : `\`${rule.arg}\``} matching \`/${rule.matchSource}/\`)`
+    const via = rule.graph === undefined ? '' : ` (recommended graph: \`${rule.graph}\`)`
+    return `- ${scope}${via}`
+  })
+  return `Gated tools (enforced — direct calls are blocked; stage through a LangGraph \`gate\` node and resume after explicit user confirmation):\n${lines.join('\n')}`
+}
+
 /** One-line rendering of a graph's input schema for the agent-facing listing. */
 function describeInput(entry) {
   if (entry.input === undefined) return undefined
@@ -228,7 +298,7 @@ function describeInput(entry) {
  * @param {boolean} ready - whether the initial registry scan has completed.
  * @returns {string} section text.
  */
-export function renderGraphPrompt(registry, ready) {
+export function renderGraphPrompt(registry, ready, gatedRules = []) {
   const intro = 'LangGraph graphs are named graphs run by `langgraph_run`. A graph is either '
     + 'profile-registered or composed with `langgraph_compose` for this session. '
     + 'They are not the `workflow` tool (`workflow` runs an ad-hoc JavaScript fan-out script).'
@@ -257,19 +327,18 @@ export function renderGraphPrompt(registry, ready) {
   ]
   const threadGuidance = 'A LangGraph thread is a durable checkpoint chain for one graph run, not a DSH Session. '
     + 'Use `langgraph_threads` to list, inspect, time-travel, or delete threads, or read a graph\'s topology.'
+  const gatedGuidance = formatGatedGuidance(gatedRules)
   const discovery = 'Call it with no `graph` to list the registered graphs, composed graphs, and their input schemas.'
+  const base = [intro, judgement, ...composeGuidance, threadGuidance, ...(gatedGuidance === undefined ? [] : [gatedGuidance])]
   if (!ready) {
-    return [intro, judgement, ...composeGuidance, threadGuidance, discovery].join('\n\n')
+    return [...base, discovery].join('\n\n')
   }
   const available = [...registry.values()]
     .filter(entry => entry.error === undefined)
     .sort((left, right) => left.id.localeCompare(right.id))
   if (available.length === 0) {
     return [
-      intro,
-      judgement,
-      ...composeGuidance,
-      threadGuidance,
+      ...base,
       'No graph is registered yet; call it with no `graph` to re-check, or compose one with `langgraph_compose`.',
       'Omit `graph` to list input schemas, or composed graphs in this session.',
     ].join('\n\n')
@@ -283,10 +352,7 @@ export function renderGraphPrompt(registry, ready) {
     lines.push(`- … and ${available.length - limit} more; call \`langgraph_run\` with no graph for the full list.`)
   }
   return [
-    intro,
-    judgement,
-    ...composeGuidance,
-    threadGuidance,
+    ...base,
     `Registered graphs:\n${lines.join('\n')}`,
     'A graph runs only with the DSH tools it needs; `langgraph_run` with no graph says which of them this agent cannot see.',
     'Omit `graph` to list input schemas, or composed graphs in this session.',
@@ -317,6 +383,9 @@ export function apply(ctx, config) {
   // graph that time-travels further back needs.
   const retention = Number.isInteger(config?.retention) && config.retention >= 0 ? config.retention : 200
   const uiEnabled = config?.ui !== false
+  const builtinGraphs = config?.builtinGraphs
+  const gatedRules = compileGatedRules(config?.gatedTools)
+  const authorizedGateCalls = new Set()
   const configuredSubagentProvider = typeof config?.subagentProvider === 'string' && config.subagentProvider !== ''
     ? config.subagentProvider
     : 'spawn'
@@ -522,16 +591,21 @@ export function apply(ctx, config) {
     const current = (async () => {
       const dir = new URL('./graphs/', import.meta.url)
       let files = []
-      try {
-        files = (await readdir(dir))
-          .filter(file => file.endsWith('.js') || file.endsWith('.mjs') || (file.endsWith('.ts') && !file.endsWith('.d.ts')))
-          .sort()
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error
+      if (builtinGraphs !== false) {
+        try {
+          files = (await readdir(dir))
+            .filter(file => file.endsWith('.js') || file.endsWith('.mjs') || (file.endsWith('.ts') && !file.endsWith('.d.ts')))
+            .sort()
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error
+        }
       }
+      const allowedBuiltins = Array.isArray(builtinGraphs)
+        ? new Set(builtinGraphs.filter(item => typeof item === 'string' && item.trim() !== '').map(item => item.trim()))
+        : undefined
       const sources = [
-        ...files.map(file => ({ module: fileURLToPath(new URL(file, dir)) })),
-        ...extra.map(entry => ({ id: entry?.id, module: entry?.module })),
+        ...files.map(file => ({ module: fileURLToPath(new URL(file, dir)), builtin: true })),
+        ...extra.map(entry => ({ id: entry?.id, module: entry?.module, builtin: false })),
       ]
       for (const source of sources) {
         if (typeof source.module !== 'string' || source.module === '') {
@@ -552,6 +626,7 @@ export function apply(ctx, config) {
           const module = await import(url.href)
           const id = source.id ?? module.id
           if (typeof id !== 'string' || id === '') throw new Error('graph module must export a string `id`')
+          if (source.builtin === true && allowedBuiltins !== undefined && !allowedBuiltins.has(id)) continue
           if (typeof module.build !== 'function') throw new Error('graph module must export `build(api)`')
           registry.set(id, {
             id,
@@ -611,6 +686,7 @@ export function apply(ctx, config) {
     const agent = exec?.agent
     const buildOnly = options.buildOnly === true
     const onUsage = typeof options.onUsage === 'function' ? options.onUsage : undefined
+    const gateAuth = options.gateAuth
     const signal = exec?.signal ?? new AbortController().signal
     const helpersRef = {
 
@@ -750,12 +826,15 @@ export function apply(ctx, config) {
       /** Run one DSH tool in the calling agent's scope and return its text content. */
       async callTool(toolName, args = {}, options = {}) {
         const trace = options.trace === false ? undefined : tracer?.begin(`langgraph:tool ${toolName}`, args)
+        const callId = `${RUN_TOOL}-${Date.now()}-${callSeq++}-${randomBytes(8).toString('hex')}`
+        const authorized = gateAuth?.allowed === true
+        if (authorized) authorizedGateCalls.add(callId)
         let batch
         try {
           batch = await ctx.tools.execute({
             calls: [{
               type: 'tool-call',
-              id: `${RUN_TOOL}-${Date.now()}-${callSeq++}`,
+              id: callId,
               name: toolName,
               arguments: JSON.stringify(args ?? {}),
             }],
@@ -769,6 +848,8 @@ export function apply(ctx, config) {
             error: { name: error?.name ?? 'Error', code: 'LANGGRAPH_TOOL_ERROR' },
           })
           throw error
+        } finally {
+          if (authorized) authorizedGateCalls.delete(callId)
         }
         const settled = batch.results[0]?.result
         const text = textOf(settled)
@@ -1217,7 +1298,7 @@ export function apply(ctx, config) {
    * @param {object} run - prepared run facts.
    * @returns {Promise<object>} the model-facing run result.
    */
-  async function executeRun({ id, entry, compiled, store, thread, requestedThread, checkpointed, args, tracer, usageTracker, signal, sessionId, maxSteps, maxConcurrency }) {
+  async function executeRun({ id, entry, compiled, store, thread, requestedThread, checkpointed, args, tracer, usageTracker, gateAuth, signal, sessionId, maxSteps, maxConcurrency }) {
     return await withThreadLock(thread, async () => {
       const findPendingInterrupted = () => {
         if (!checkpointed || requestedThread !== undefined) return []
@@ -1333,6 +1414,20 @@ export function apply(ctx, config) {
       }
 
       const pendingInterrupted = mode === 'input' ? findPendingInterrupted() : []
+      // Only a run resuming from an actually interrupted thread (a LangGraph
+      // `gate` / `interrupt()`) may authorize `config.gatedTools` calls.
+      let gateResumed = false
+      if (mode === 'resume' && thread !== undefined) {
+        if (store !== undefined && store.threadMeta(thread)?.status === 'interrupted') {
+          gateResumed = true
+        } else if (store === undefined && memoryThreads.get(thread)?.status === 'interrupted') {
+          gateResumed = true
+        } else if (checkpointed && typeof compiled.getState === 'function') {
+          const prior = await compiled.getState(config).catch(() => undefined)
+          if ((prior?.tasks ?? []).some(task => (task.interrupts?.length ?? 0) > 0)) gateResumed = true
+        }
+      }
+      if (gateAuth !== undefined) gateAuth.allowed = gateResumed
       const startedAt = Date.now()
       let output
       try {
@@ -1347,6 +1442,8 @@ export function apply(ctx, config) {
         return usageSummary === undefined
           ? failed
           : { ...failed, report: { durationMs: Date.now() - startedAt, usage: usageSummary } }
+      } finally {
+        if (gateAuth !== undefined) gateAuth.allowed = false
       }
       const interrupts = output?.__interrupt__
       const state = projectState(output, entry?.output)
@@ -1433,7 +1530,8 @@ export function apply(ctx, config) {
           }
         })
         const usageTracker = createUsageTracker()
-        const helpers = createHelpers(runExec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage) })
+        const gateAuth = { allowed: false }
+        const helpers = createHelpers(runExec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage), gateAuth })
         const done = (async () => {
           try {
             const compiled = await compile(entry, saver, helpers, graphStore)
@@ -1452,6 +1550,7 @@ export function apply(ctx, config) {
               args,
               tracer,
               usageTracker,
+              gateAuth,
               signal: controller.signal,
               sessionId,
               maxSteps: entry.maxSteps,
@@ -1525,7 +1624,8 @@ export function apply(ctx, config) {
 
     const tracer = createTracer(exec, id, traceEnabled)
     const usageTracker = createUsageTracker()
-    const helpers = createHelpers(exec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage) })
+    const gateAuth = { allowed: false }
+    const helpers = createHelpers(exec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage), gateAuth })
     const compiled = await compile(entry, saver, helpers, graphStore)
     const checkpointed = durable || compiled.checkpointer !== undefined
     if (requestedThread !== undefined && !checkpointed) {
@@ -1547,6 +1647,7 @@ export function apply(ctx, config) {
       args,
       tracer,
       usageTracker,
+      gateAuth,
       signal: exec?.signal,
       sessionId,
       maxSteps: entry.maxSteps,
@@ -1741,10 +1842,30 @@ export function apply(ctx, config) {
       ctx.effect(() => systemPrompt.section({
         name: 'tool:langgraph',
         order,
-        text: () => renderGraphPrompt(registry, scannedReady),
+        text: () => renderGraphPrompt(registry, scannedReady, gatedRules),
         retirement: 'The langgraph_run graph guidance no longer applies.',
       }), 'langgraph: prompt section')
     }
+  }
+
+  // --- hard tool gating ---------------------------------------------------------
+  // When `config.gatedTools` is configured, register a monotonic DSH tool guard
+  // that blocks direct calls (and gateless graph runs) to matched tools unless
+  // dispatched from a resumed, previously-interrupted LangGraph thread.
+  if (gatedRules.length > 0 && typeof ctx.tools?.guard === 'function') {
+    ctx.effect(() => ctx.tools.guard((execution) => {
+      if (authorizedGateCalls.has(execution.callId)) return undefined
+      const matched = matchGatedRule(gatedRules, execution)
+      if (matched === undefined) return undefined
+      const via = matched.graph === undefined ? '' : ` (recommended: \`${matched.graph}\`)`
+      return {
+        reason: matched.reason
+          ?? `Tool "${execution.name}" is hard-gated by dsh-langgraph and cannot be called directly. `
+            + `Stage the action through a LangGraph workflow with a \`gate\` node${via}, pause for explicit user confirmation, `
+            + 'and resume the interrupted thread before executing.',
+        info: { name: 'LangGraphGateRequiredError', code: 'LANGGRAPH_GATE_REQUIRED' },
+      }
+    }), 'langgraph: gated tools guard')
   }
 
   ctx.effect(() => ctx.tools.register({

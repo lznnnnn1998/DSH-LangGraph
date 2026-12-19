@@ -684,6 +684,24 @@
           "type": "object",
           "description": "A JSON Schema for the model or subagent result."
         },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model provider override for this node."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model id override for this node."
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional reasoning effort override for this node (for example \"low\", \"medium\", \"high\")."
+        },
         "out": {
           "$ref": "#/$defs/out"
         }
@@ -718,6 +736,24 @@
           },
           "uniqueItems": true,
           "description": "Tool names the agent may call; each must be visible to the calling session."
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model provider override for this node."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model id override for this node."
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional reasoning effort override for this node (for example \"low\", \"medium\", \"high\")."
         },
         "out": {
           "$ref": "#/$defs/out"
@@ -925,6 +961,24 @@
           "type": "object",
           "description": "A JSON Schema for the model or subagent result."
         },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model provider override for this node."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model id override for this node."
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional reasoning effort override for this node (for example \"low\", \"medium\", \"high\")."
+        },
         "out": {
           "$ref": "#/$defs/out"
         }
@@ -958,6 +1012,24 @@
           },
           "uniqueItems": true,
           "description": "Tool names the agent may call; each must be visible to the calling session."
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model provider override for this node."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional model id override for this node."
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional reasoning effort override for this node (for example \"low\", \"medium\", \"high\")."
         },
         "out": {
           "$ref": "#/$defs/out"

@@ -70,6 +70,12 @@ function fieldSchema(field, kind) {
       return { $ref: '#/$defs/prompt' }
     case 'system':
       return { type: 'string', minLength: 1, pattern: '\\S' }
+    case 'provider':
+      return { type: 'string', minLength: 1, pattern: '\\S', description: 'Optional model provider override for this node.' }
+    case 'model':
+      return { type: 'string', minLength: 1, pattern: '\\S', description: 'Optional model id override for this node.' }
+    case 'reasoningEffort':
+      return { type: 'string', minLength: 1, pattern: '\\S', description: 'Optional reasoning effort override for this node (for example "low", "medium", "high").' }
     case 'schema':
       return { type: 'object', description: 'A JSON Schema for the model or subagent result.' }
     case 'tools':

@@ -53,8 +53,8 @@ export const LIMITS = Object.freeze({
 /** The fields each node kind may carry; anything else is a typo and rejected. */
 export const NODE_FIELDS = Object.freeze({
   tool: Object.freeze(['id', 'do', 'tool', 'args', 'out']),
-  model: Object.freeze(['id', 'do', 'prompt', 'system', 'schema', 'out']),
-  agent: Object.freeze(['id', 'do', 'prompt', 'tools', 'out']),
+  model: Object.freeze(['id', 'do', 'prompt', 'system', 'schema', 'provider', 'model', 'reasoningEffort', 'out']),
+  agent: Object.freeze(['id', 'do', 'prompt', 'tools', 'provider', 'model', 'reasoningEffort', 'out']),
   gate: Object.freeze(['id', 'do', 'question', 'options', 'out']),
   map: Object.freeze(['id', 'do', 'over', 'body', 'maxItems', 'maxConcurrency']),
   set: Object.freeze(['id', 'do', 'values']),
@@ -64,8 +64,8 @@ export const NODE_FIELDS = Object.freeze({
 /** Fields a map body may carry; its `id` is optional and ignored. */
 export const MAP_BODY_FIELDS = Object.freeze({
   tool: Object.freeze(['id', 'do', 'tool', 'args', 'out']),
-  model: Object.freeze(['id', 'do', 'prompt', 'system', 'schema', 'out']),
-  agent: Object.freeze(['id', 'do', 'prompt', 'tools', 'out']),
+  model: Object.freeze(['id', 'do', 'prompt', 'system', 'schema', 'provider', 'model', 'reasoningEffort', 'out']),
+  agent: Object.freeze(['id', 'do', 'prompt', 'tools', 'provider', 'model', 'reasoningEffort', 'out']),
   subagent: Object.freeze(['id', 'do', 'prompt', 'schema', 'out']),
 })
 

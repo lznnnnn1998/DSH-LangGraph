@@ -39,6 +39,7 @@ Three arms ran side by side on the same day:
 | DSH + plugin `1.7.2` (`lgh`, auto) | **31/50** (62.0%) | 14/30 · 17/20 | 61s · 5.0 | 17.3K / 3.9K | 0 |
 | DSH + plugin `1.7.2` (`lgh`, gated graph) | **29/50** (58.0%) | 12/30 · 17/20 | 69s · 5.0 | 20.8K / 5.2K | **130** (25/50 tasks) |
 | DSH + plugin `main` (`lgh`, gated + P0) | **28/50** (56.0%) | 10/30 · 18/20 | 43s · 5.0 | 18.7K / 4.9K | **95** (24/50 tasks) |
+| DSH + plugin `main` (`lgh`, hard-gated + P1/P2) | **27/50** (54.0%) | 9/30 · 18/20 | 55s · 5.5 | 20.0K / 6.1K | **133** (27/50 tasks) |
 
 - **Real graph execution across restarts:** on `1.7.2`, the gated-graph arm ran **130**
   `langgraph_*` calls across 25/50 tasks (`25` `langgraph_compose`, `105` `langgraph_run`,
@@ -67,10 +68,20 @@ Three arms ran side by side on the same day:
   at **31/50** (27 both-pass, 15 both-fail, 4 each way; median `-1.5s`, `-0.2K in / -0.5K
   out`) and made **0** autonomous `langgraph_*` calls even on multi-turn confirmation
   tasks — the current prompt leaves graph composition opt-in unless explicitly requested.
-- **Advisory vs hard gating:** `5/43` (`1.7.2`) and `4/42` (`main`) DB mutations in the
-  gated arms were still executed directly via `bash` rather than through the graph.
-  Prompt-level workflow rules are advisory; hard enforcement requires restricting the outer
-  agent's direct write tools.
+- **Hard gating via DSH `ctx.tools.guard()` and per-node reasoning routing (`main`,
+  hard-gated + P1/P2):** enabling `config.gatedTools` (regex-matching DB-mutating
+  `airline_api.py` calls via `--patch`) and `config.builtinGraphs: false` ran all 50 tasks
+  with **0 runtime errors**, **0 false blocks** on read-only queries, **0** direct-bash DB
+  bypasses across all 42 mutations (auditing raw session logs confirms `0/43`, `0/42`, and
+  `0/42` real direct-bash DB mutations across all three gated runs, with `gatedTools`
+  converting that from prompt-advisory into a monotonic runtime guard that blocks direct
+  calls, gateless graphs, and spoofed resumes), and **44** cross-process `gate` resumes
+  (**18/20** on deny/transfer tasks, **27/50** overall, median **55s**). Setting
+  `reasoningEffort: "low"` on the `audit` node trimmed per-call output slightly (~961 vs
+  ~1,078 out tokens/call) but triggered more false-positive audit rejections (`9` vs `4`,
+  `57` vs `36` inner calls, `83.7K in / 54.8K out`), confirming that strict policy
+  auditing should stay at default reasoning while reserving low reasoning for mechanical
+  `map` extraction.
 
 ## LiveCodeBench
 

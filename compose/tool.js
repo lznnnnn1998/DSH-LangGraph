@@ -366,6 +366,9 @@ function describe(options = {}) {
           prompt: 'array of strings and { $state: "field" } references',
           'system?': 'string',
           'schema?': 'JSON Schema for a JSON reply',
+          'provider?': 'optional model provider override',
+          'model?': 'optional model id override',
+          'reasoningEffort?': 'optional reasoning effort override (e.g. "low", "medium", "high")',
           out: 'state field -> transform',
         },
         agent: {
@@ -373,6 +376,9 @@ function describe(options = {}) {
           do: 'agent',
           prompt: 'array of strings and { $state: "field" } references; a prose brief',
           tools: 'tool names visible to this agent',
+          'provider?': 'optional model provider override',
+          'model?': 'optional model id override',
+          'reasoningEffort?': 'optional reasoning effort override (e.g. "low", "medium", "high")',
           out: 'state field -> transform',
         },
         gate: {

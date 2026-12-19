@@ -446,17 +446,27 @@ export function validateSpec(input, options = {}) {
     checkOut(node, path, options)
   }
 
+  function checkRouteFields(node, path) {
+    for (const field of ['provider', 'model', 'reasoningEffort']) {
+      if (node[field] !== undefined && (typeof node[field] !== 'string' || node[field].trim() === '')) {
+        fail(`${path}.${field}`, `\`${field}\` must be a non-empty string`)
+      }
+    }
+  }
+
   function checkModelFields(node, path, options = {}) {
     checkPrompt(node.prompt, `${path}.prompt`)
     if (node.system !== undefined && (typeof node.system !== 'string' || node.system.trim() === '')) {
       fail(`${path}.system`, '`system` must be a non-empty string')
     }
+    checkRouteFields(node, path)
     checkSchemaField(node, path)
     checkOut(node, path, options)
   }
 
   function checkAgentFields(node, path, options = {}) {
     checkPrompt(node.prompt, `${path}.prompt`)
+    checkRouteFields(node, path)
     if (!Array.isArray(node.tools)) {
       fail(`${path}.tools`, '`tools` must be an array of tool names', 'array')
     } else {

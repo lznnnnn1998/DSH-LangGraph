@@ -25,12 +25,20 @@ export function createRunner(api) {
   const interrupt = api.interrupt
   const agents = new Map()
 
+  function routeOptionsOf(node) {
+    return {
+      ...(node.provider === undefined ? {} : { provider: node.provider }),
+      ...(node.model === undefined ? {} : { model: node.model }),
+      ...(node.reasoningEffort === undefined ? {} : { reasoningEffort: node.reasoningEffort }),
+    }
+  }
+
   function getAgent(node, key = node.id) {
     const cached = agents.get(key)
     if (cached !== undefined) return cached
     const promise = (async () => {
       const tools = node.tools.length === 0 ? [] : helpers.tools(node.tools)
-      return await helpers.createReactAgent({ llm: helpers.chatModel(), tools })
+      return await helpers.createReactAgent({ llm: helpers.chatModel(routeOptionsOf(node)), tools })
     })()
     agents.set(key, promise)
     // A failed build (for example a model route that is not ready yet) should
@@ -76,7 +84,10 @@ export function createRunner(api) {
     const request = node.schema === undefined
       ? prompt
       : `${prompt}\n\nReply with a single JSON value only, matching this JSON Schema:\n${JSON.stringify(node.schema)}`
-    const result = await helpers.callModel(request, node.system === undefined ? {} : { system: node.system })
+    const result = await helpers.callModel(request, {
+      ...routeOptionsOf(node),
+      ...(node.system === undefined ? {} : { system: node.system }),
+    })
     const text = typeof result === 'string' ? result : String(result?.text ?? '')
     let parsed
     if (node.schema !== undefined) {

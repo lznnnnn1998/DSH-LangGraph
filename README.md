@@ -81,6 +81,7 @@ answers, and the same thread resumes. Six copyable specs live in the
 | [Incident triage](gallery/specs/incident-triage.lg.json) | read logs, classify, ask whether to page | yes |
 | [Data extract](gallery/specs/data-extract.lg.json) | one JSON record per file, one JSON array | no |
 | [Approval plan](gallery/specs/approval-plan.lg.json) | plan with tools, approve, execute, write | yes |
+| [Policy-gated action](gallery/specs/policy-gated-action.lg.json) | read policy, audit command, pause at templated gate, execute | yes |
 
 Open the [visual gallery](https://lznnnnn1998.github.io/DSH-LangGraph/gallery/) for prompts.
 `path` is relative to the session workspace: copy a spec there first, or pass its JSON as
@@ -118,7 +119,8 @@ completes it: [`schema/graphspec.schema.json`](schema/graphspec.schema.json).
 - `langgraph_compose` — `describe` | `validate` | `compose` | `list` | `get` | `delete` |
   `fork`; specs are immutable and session-owned; the first owner keeps the content id,
   and another session composing the same content gets a session-scoped id.
-- Registry: `graphs/*.js` (and `.ts` on Node 24.22+) plus `config.graphs`.
+- Registry: `graphs/*.js` (and `.ts` on Node 24.22+) filtered by `config.builtinGraphs`, plus `config.graphs`.
+- Hard gating: `config.gatedTools` registers a monotonic DSH `ctx.tools.guard()` that blocks direct calls and gateless graphs to matched tools until a LangGraph `gate` thread resumes.
 - Helpers: `callTool`, `askUser`, `subagent`, `callModel`, `chatModel`, `tools`,
   `createReactAgent`, `store`.
 - Limits: 64 nodes, 128 edges, 64 state fields, 256 KiB spec, map items 1–100, map

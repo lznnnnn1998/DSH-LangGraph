@@ -138,8 +138,8 @@ A `$state` reference names a top-level field. A dotted path (`data.answer`) read
 | `do` | Fields | What it does |
 |---|---|---|
 | `tool` | `tool`, `args`, `out` | One DSH tool in the calling session's scope. |
-| `model` | `prompt`, `system?`, `schema?`, `out` | One model judgment; `schema` asks for JSON and validates it. |
-| `agent` | `prompt`, `tools`, `out` | LangGraph's prebuilt ReAct agent over selected DSH tools; the brief is prose and the compiler never inspects it. |
+| `model` | `prompt`, `system?`, `schema?`, `provider?`, `model?`, `reasoningEffort?`, `out` | One model judgment; `schema` asks for JSON and validates it; optional route overrides let cheap/fast nodes run at lower reasoning effort. |
+| `agent` | `prompt`, `tools`, `provider?`, `model?`, `reasoningEffort?`, `out` | LangGraph's prebuilt ReAct agent over selected DSH tools; the brief is prose and the compiler never inspects it. |
 | `subagent` | `prompt`, `schema?`, `out` | A child DSH session with its own tool scope; optional structured output. |
 | `gate` | `question`, `options?`, `out` | LangGraph `interrupt()`; the resume value is written through `out`. |
 | `set` | `values` | Literal or `$state` assignments, no arithmetic. |

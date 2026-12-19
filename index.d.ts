@@ -216,6 +216,9 @@ export interface ComposeModelNode {
   prompt: PromptPart[]
   system?: string
   schema?: Record<string, unknown>
+  provider?: string
+  model?: string
+  reasoningEffort?: string
   out: Record<string, Transform>
 }
 
@@ -225,6 +228,9 @@ export interface ComposeAgentNode {
   do: 'agent'
   prompt: PromptPart[]
   tools: string[]
+  provider?: string
+  model?: string
+  reasoningEffort?: string
   out: Record<string, Transform>
 }
 
