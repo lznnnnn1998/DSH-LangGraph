@@ -859,8 +859,10 @@ export function validateSpec(input, options = {}) {
           break
         }
         case 'gate':
-          if (typeof node.question !== 'string' || node.question.trim() === '') {
-            fail(`${path}.question`, '`question` must be a non-empty string')
+          if (Array.isArray(node.question)) {
+            checkPrompt(node.question, `${path}.question`)
+          } else if (typeof node.question !== 'string' || node.question.trim() === '') {
+            fail(`${path}.question`, '`question` must be a non-empty string or an array of text and $state parts')
           }
           if (node.options !== undefined) {
             if (!Array.isArray(node.options) || node.options.length === 0) {

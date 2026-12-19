@@ -238,7 +238,8 @@ schema, when present, MUST be a JSON Schema object and asks for a JSON reply.
 2.4 An agent node MUST have a prompt and tools; the prompt is a prose brief and the
 compiler MUST NOT inspect it.
 2.5 A subagent node MUST have a prompt; it runs in a child DSH session; schema is optional.
-2.6 A gate MUST have a question and MAY have options. options are labels shown to the user
+2.6 A gate MUST have a question (a non-empty string, or an array of strings and $state
+references rendered from state) and MAY have options. options are labels shown to the user
 and MUST NOT be treated as the resume value. out transforms apply to the raw resume value.
 A bool out with options triggers the gate-bool-options warning: a label answer is not a
 boolean.
@@ -377,7 +378,7 @@ function describe(options = {}) {
         gate: {
           id: 'string',
           do: 'gate',
-          question: 'string',
+          question: 'non-empty string, or array of strings and { $state: "field" } references rendered at the gate',
           'options?': 'array of labels shown to the user; labels are not the answer',
           out: 'state field -> transform applied to the raw resume value',
         },

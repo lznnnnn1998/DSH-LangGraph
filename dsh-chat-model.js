@@ -58,7 +58,7 @@ function toolSchema(tool) {
 /** A chat model over one DSH route, bound to one run's cancellation and session. */
 export class DshChatModel extends BaseChatModel {
   /**
-   * @param {{ stream: Function, route: { provider: string, model: string, reasoningEffort?: string }, sessionId?: string, signal?: AbortSignal, tools?: object[], temperature?: number, maxTokens?: number }} fields
+   * @param {{ stream: Function, route: { provider: string, model: string, reasoningEffort?: string }, sessionId?: string, signal?: AbortSignal, tools?: object[], temperature?: number, maxTokens?: number, onUsage?: (usage: object | undefined) => void }} fields
    */
   constructor(fields) {
     super({})
@@ -69,6 +69,7 @@ export class DshChatModel extends BaseChatModel {
     this.tools = fields.tools ?? []
     this.temperature = fields.temperature
     this.maxTokens = fields.maxTokens
+    this.onUsage = typeof fields.onUsage === 'function' ? fields.onUsage : undefined
   }
 
   /** @returns {string} provider family name shown by LangChain. */
@@ -95,6 +96,7 @@ export class DshChatModel extends BaseChatModel {
       tools: [...merged.values()],
       ...(this.temperature === undefined ? {} : { temperature: this.temperature }),
       ...(this.maxTokens === undefined ? {} : { maxTokens: this.maxTokens }),
+      ...(this.onUsage === undefined ? {} : { onUsage: this.onUsage }),
     })
   }
 
@@ -165,6 +167,7 @@ export class DshChatModel extends BaseChatModel {
       return { id: entry.id, name: entry.name, args }
     })
     const message = new AIMessage({ content: text, tool_calls: toolCalls })
+    this.onUsage?.(usage)
     return {
       generations: [{ text, message }],
       ...(usage === undefined ? {} : { llmOutput: { tokenUsage: usage } }),

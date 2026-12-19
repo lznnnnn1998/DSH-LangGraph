@@ -80,7 +80,13 @@ function fieldSchema(field, kind) {
         description: 'Tool names the agent may call; each must be visible to the calling session.',
       }
     case 'question':
-      return { type: 'string', minLength: 1, pattern: '\\S' }
+      return {
+        oneOf: [
+          { type: 'string', minLength: 1, pattern: '\\S' },
+          { $ref: '#/$defs/prompt' },
+        ],
+        description: 'Prompt shown at the gate: a non-empty string, or text parts and $state references joined in order.',
+      }
     case 'options':
       return {
         type: 'array',

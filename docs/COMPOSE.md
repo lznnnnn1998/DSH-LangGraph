@@ -152,10 +152,16 @@ are passed unchanged to the DSH tool; use the tool's own argument names (`glob {
 an arg expects the item.
 
 A `gate` pauses the run with `{ question, options, node }`; `langgraph_run` returns
-`status: "interrupted"` with the thread and interrupts. Ask the user, then resume the
-same thread with `resume: <raw answer>`. `options` are labels only; the resume value
-goes through `out`. For label answers use `out: { decision: "text" }` and an `eq` guard;
-`bool` accepts only `true`/`false`.
+`status: "interrupted"` with the thread and interrupts. `question` may be a static string
+or an array of strings and `$state` references rendered at the gate (just like `prompt`).
+Ask the user, then resume the same thread with `resume: <raw answer>`. `options` are labels
+only; the resume value goes through `out`. For label answers use `out: { decision: "text" }`
+and an `eq` guard; `bool` accepts only `true`/`false`.
+
+When a spec declares `output`, `langgraph_run` projects the returned `state` to those
+fields on both `interrupted` and `completed` results (the full state stays in the
+checkpoint and remains readable through `langgraph_threads`). Any inner `model` or `agent`
+token usage is aggregated into `report.usage`.
 
 ### Transforms
 

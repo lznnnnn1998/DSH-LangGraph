@@ -142,9 +142,15 @@ export function createRunner(api) {
     if (typeof interrupt !== 'function') {
       throw new Error('gate nodes need LangGraph interrupt, which this runtime did not provide')
     }
+    const question = Array.isArray(node.question)
+      ? renderParts(node.question, state)
+      : node.question
+    if (typeof question !== 'string' || question.trim() === '') {
+      throw new Error('the gate question rendered empty')
+    }
     const answer = interrupt({
       node: node.id,
-      question: node.question,
+      question,
       ...(node.options === undefined ? {} : { options: node.options }),
     })
     return applyOut(node, answer)

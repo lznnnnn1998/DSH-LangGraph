@@ -181,3 +181,106 @@ test('runs composed graphs without a storage domain', async () => {
   assert.equal(ran.state.text, 'hi')
   ctx.dispose()
 })
+
+test('projects spec.output on interrupted and completed runs while preserving full checkpoint state', async () => {
+  const { ctx, compose, run, threads } = setup()
+  const spec = {
+    ir: 1,
+    name: 'projected-gate',
+    state: {
+      largePolicy: { type: 'string', default: 'P'.repeat(6000) },
+      summary: { type: 'string', default: '' },
+      decision: { type: 'string', default: '' },
+      result: { type: 'string', default: '' },
+    },
+    nodes: [
+      { id: 'confirm', do: 'gate', question: ['Confirm: ', { $state: 'summary' }], options: ['Approve', 'Reject'], out: { decision: 'text' } },
+      { id: 'done', do: 'set', values: { result: 'applied' } },
+    ],
+    edges: [
+      { from: 'START', to: 'confirm' },
+      { from: 'confirm', to: 'done', when: { op: 'eq', args: [{ $state: 'decision' }, 'Approve'] } },
+      { from: 'confirm', to: 'END', when: true },
+      { from: 'done', to: 'END' },
+    ],
+    output: ['decision', 'result', 'summary'],
+  }
+  const composed = await compose.execute({ action: 'compose', spec }, exec('session-1'))
+  assert.equal(composed.ok, true)
+
+  const first = await run.execute({ graph: composed.graph, input: { summary: 'cancel Z7GOZK' } }, exec('session-1'))
+  assert.equal(first.status, 'interrupted')
+  assert.equal(first.interrupts[0].value.question, 'Confirm: cancel Z7GOZK')
+  assert.deepEqual(Object.keys(first.state).sort(), ['decision', 'result', 'summary'])
+  assert.equal('largePolicy' in first.state, false)
+
+  // Full state remains persisted in the checkpoint for inspection.
+  const fullState = await threads.execute({ action: 'state', graph: composed.graph, thread: first.thread }, exec('session-1'))
+  assert.equal(fullState.values.largePolicy.length, 6000)
+
+  // Starting a second thread while the first is still interrupted surfaces pendingInterruptedThreads.
+  const duplicate = await run.execute({ graph: composed.graph, input: { summary: 'second try' } }, exec('session-1'))
+  assert.equal(duplicate.status, 'interrupted')
+  assert.deepEqual(duplicate.pendingInterruptedThreads, [first.thread])
+  assert.match(duplicate.hint, new RegExp(first.thread))
+
+  // Resuming the first thread completes it and clears its interrupted status.
+  const resumed = await run.execute({ graph: composed.graph, thread: first.thread, resume: 'Approve' }, exec('session-1'))
+  assert.equal(resumed.status, 'completed')
+  assert.deepEqual(Object.keys(resumed.state).sort(), ['decision', 'result', 'summary'])
+  assert.equal(resumed.state.result, 'applied')
+  assert.equal('largePolicy' in resumed.state, false)
+
+  const listed = await threads.execute({ action: 'list', graph: composed.graph }, exec('session-1'))
+  const byId = Object.fromEntries(listed.threads.map(entry => [entry.thread, entry]))
+  assert.equal(byId[first.thread].status, 'completed')
+  assert.equal(byId[duplicate.thread].status, 'interrupted')
+  ctx.dispose()
+})
+
+test('aggregates inner model and agent token usage into report.usage', async () => {
+  const storage = createStorageDomain()
+  const base = createContext(storage)
+  const llm = {
+    async *stream() {
+      yield { type: 'text-delta', text: 'ok' }
+      yield { type: 'usage', usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 40, totalTokens: 150 } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const origGet = base.get.bind(base)
+  base.get = (service) => {
+    if (service === 'llm') return llm
+    if (service === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-flash' }) }
+    return origGet(service)
+  }
+  apply(base, { prompt: false, ui: false, trace: false })
+  base.tools.getAll = () => []
+
+  const compose = base.tools.get('langgraph_compose')
+  const run = base.tools.get('langgraph_run')
+  const spec = {
+    ir: 1,
+    name: 'two-models',
+    state: { a: { type: 'string', default: '' }, b: { type: 'string', default: '' } },
+    nodes: [
+      { id: 'm1', do: 'model', prompt: ['step 1'], out: { a: 'text' } },
+      { id: 'm2', do: 'agent', prompt: ['step 2 ', { $state: 'a' }], tools: [], out: { b: 'text' } },
+    ],
+    edges: [{ from: 'START', to: 'm1' }, { from: 'm1', to: 'm2' }, { from: 'm2', to: 'END' }],
+    output: ['a', 'b'],
+  }
+  const composed = await compose.execute({ action: 'compose', spec }, exec('session-1'))
+  assert.equal(composed.ok, true)
+
+  const ran = await run.execute({ graph: composed.graph }, exec('session-1'))
+  assert.equal(ran.status, 'completed')
+  assert.deepEqual(ran.report.usage, {
+    modelCalls: 2,
+    inputTokens: 240,
+    outputTokens: 60,
+    cacheReadTokens: 80,
+    totalTokens: 300,
+  })
+  base.dispose()
+})

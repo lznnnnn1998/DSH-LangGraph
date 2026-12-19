@@ -470,3 +470,31 @@ test('validates nested $state references inside tool arguments against the tool 
   assert.equal(bad.ok, false)
   assert.ok(bad.errors.some(error => error.path === 'nodes[0].args.items[0]' && /expects string/.test(error.message)))
 })
+
+test('accepts template parts in gate.question and rejects invalid state references', () => {
+  const valid = {
+    ir: 1,
+    state: {
+      summary: { type: 'string', default: '' },
+      decision: { type: 'string', default: '' },
+    },
+    nodes: [{
+      id: 'confirm',
+      do: 'gate',
+      question: ['Approve this action?\n', { $state: 'summary' }],
+      options: ['Approve', 'Reject'],
+      out: { decision: 'text' },
+    }],
+    edges: [{ from: 'START', to: 'confirm' }, { from: 'confirm', to: 'END' }],
+  }
+  const ok = validateSpec(valid)
+  assert.equal(ok.ok, true, JSON.stringify(ok.errors))
+
+  const badRef = clone(valid)
+  badRef.nodes[0].question = ['Approve ', { $state: 'missing' }]
+  assert.ok(hasPath(errorsOf(badRef), 'nodes[0].question[1]'))
+
+  const emptyArr = clone(valid)
+  emptyArr.nodes[0].question = []
+  assert.ok(hasPath(errorsOf(emptyArr), 'nodes[0].question'))
+})

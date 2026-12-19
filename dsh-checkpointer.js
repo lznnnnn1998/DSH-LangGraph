@@ -66,6 +66,7 @@ export const DOMAIN = Object.freeze({
         updatedAt: z.number(),
         checkpoints: z.number(),
         writes: z.number(),
+        status: z.enum(['running', 'interrupted', 'completed', 'failed']).optional(),
       }),
     },
   },
@@ -572,6 +573,20 @@ export class DshCheckpointSaver extends BaseCheckpointSaver {
   threadMeta(thread) {
     assertSafeKey('thread_id', thread)
     return this.table('threads').get(threadKey(thread))
+  }
+
+  /**
+   * Record the last observed run status of one thread so callers and the panel
+   * can spot interrupted gates waiting for resume.
+   * @param {string} thread - thread id.
+   * @param {'running' | 'interrupted' | 'completed' | 'failed'} status - latest status.
+   */
+  async setThreadStatus(thread, status) {
+    assertSafeKey('thread_id', thread)
+    const table = this.table('threads')
+    const key = threadKey(thread)
+    if (table.get(key) === undefined) return
+    await table.update(key, current => ({ ...current, status, updatedAt: Date.now() }))
   }
 }
 

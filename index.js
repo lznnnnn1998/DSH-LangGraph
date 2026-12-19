@@ -134,6 +134,60 @@ function annotatedError(error) {
   return error
 }
 
+/** Project a completed or interrupted state to its declared `output` fields when present. */
+function projectState(values, output) {
+  const safe = toJsonSafe(withoutInterrupts(values))
+  if (!Array.isArray(output) || safe === null || typeof safe !== 'object' || Array.isArray(safe)) {
+    return safe
+  }
+  return Object.fromEntries(
+    output
+      .filter(field => Object.prototype.hasOwnProperty.call(safe, field))
+      .map(field => [field, safe[field]]),
+  )
+}
+
+/** Aggregate inner model calls and token usage for one graph run. */
+function createUsageTracker() {
+  let modelCalls = 0
+  let inputTokens = 0
+  let outputTokens = 0
+  let cacheReadTokens = 0
+  let cacheWriteTokens = 0
+  let totalTokens = 0
+  let sawUsage = false
+  return {
+    record(usage) {
+      modelCalls += 1
+      if (usage === null || usage === undefined || typeof usage !== 'object') return
+      const input = Number(usage.inputTokens ?? usage.promptTokens ?? usage.input_tokens ?? 0)
+      const output = Number(usage.outputTokens ?? usage.completionTokens ?? usage.output_tokens ?? 0)
+      const cacheRead = Number(usage.cacheReadTokens ?? usage.cache_read_input_tokens ?? 0)
+      const cacheWrite = Number(usage.cacheWriteTokens ?? usage.cache_creation_input_tokens ?? 0)
+      const total = Number(usage.totalTokens ?? usage.total_tokens ?? (input + output))
+      if (Number.isFinite(input)) inputTokens += input
+      if (Number.isFinite(output)) outputTokens += output
+      if (Number.isFinite(cacheRead)) cacheReadTokens += cacheRead
+      if (Number.isFinite(cacheWrite)) cacheWriteTokens += cacheWrite
+      if (Number.isFinite(total)) totalTokens += total
+      sawUsage = true
+    },
+    summary() {
+      if (modelCalls === 0) return undefined
+      return {
+        modelCalls,
+        ...(sawUsage ? {
+          inputTokens,
+          outputTokens,
+          ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+          ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
+          totalTokens,
+        } : {}),
+      }
+    },
+  }
+}
+
 /** Bound one failure snapshot's state by the spec's output fields and length. */
 function boundedValues(values, output) {
   if (values === null || typeof values !== 'object') return values
@@ -510,6 +564,7 @@ export function apply(ctx, config) {
             // The DSH tools it needs, so the listing can say when this agent
             // cannot run it. LangGraph itself knows nothing about tool scope.
             ...(Array.isArray(module.tools) ? { tools: module.tools } : {}),
+            ...(Array.isArray(module.output) ? { output: module.output } : {}),
           })
         } catch (error) {
           registry.set(source.id ?? source.module, { id: source.id ?? source.module, error })
@@ -555,6 +610,7 @@ export function apply(ctx, config) {
   function createHelpers(exec, tracer, store, options = {}) {
     const agent = exec?.agent
     const buildOnly = options.buildOnly === true
+    const onUsage = typeof options.onUsage === 'function' ? options.onUsage : undefined
     const signal = exec?.signal ?? new AbortController().signal
     const helpersRef = {
 
@@ -595,6 +651,7 @@ export function apply(ctx, config) {
           route: { provider: route.provider, model: route.model, ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }) },
           ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
           ...(options?.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
+          ...(onUsage === undefined ? {} : { onUsage }),
           ...(agent === undefined ? {} : { sessionId: agent.id }),
           signal,
         })
@@ -679,6 +736,7 @@ export function apply(ctx, config) {
             content: [{ type: 'text', text: text.trim() }],
             ...(usage === undefined ? {} : { meta: { usage } }),
           })
+          onUsage?.(usage)
           return { text: text.trim(), ...(usage === undefined ? {} : { usage }) }
         } catch (error) {
           tracer?.finish(trace, {
@@ -1159,8 +1217,36 @@ export function apply(ctx, config) {
    * @param {object} run - prepared run facts.
    * @returns {Promise<object>} the model-facing run result.
    */
-  async function executeRun({ id, entry, compiled, store, thread, requestedThread, checkpointed, args, tracer, signal, sessionId, maxSteps, maxConcurrency }) {
+  async function executeRun({ id, entry, compiled, store, thread, requestedThread, checkpointed, args, tracer, usageTracker, signal, sessionId, maxSteps, maxConcurrency }) {
     return await withThreadLock(thread, async () => {
+      const findPendingInterrupted = () => {
+        if (!checkpointed || requestedThread !== undefined) return []
+        if (store !== undefined) {
+          if (sessionId === undefined) return []
+          return store.listThreads({ graph: id, sessionId, limit: 25 })
+            .filter(row => row.thread !== thread && row.status === 'interrupted')
+            .slice(0, 5)
+            .map(row => row.thread)
+        }
+        const pending = []
+        for (const [existingThread, meta] of memoryThreads.entries()) {
+          if (existingThread === thread || meta.graph !== id || meta.status !== 'interrupted') continue
+          if (sessionId !== undefined && meta.sessionId !== sessionId) continue
+          pending.push(existingThread)
+          if (pending.length >= 5) break
+        }
+        return pending
+      }
+      const recordStatus = async (status) => {
+        if (thread === undefined) return
+        if (store !== undefined && typeof store.setThreadStatus === 'function') {
+          await store.setThreadStatus(thread, status).catch(() => {})
+        } else {
+          const existing = memoryThreads.get(thread)
+          if (existing !== undefined) existing.status = status
+        }
+      }
+
       if (thread !== undefined) {
         const owner = { graph: id, ...(sessionId === undefined ? {} : { sessionId }) }
         if (store === undefined) {
@@ -1246,6 +1332,7 @@ export function apply(ctx, config) {
         mode = 'input'
       }
 
+      const pendingInterrupted = mode === 'input' ? findPendingInterrupted() : []
       const startedAt = Date.now()
       let output
       try {
@@ -1254,10 +1341,15 @@ export function apply(ctx, config) {
         // A cancelled run is not a graph failure; cancellation is handled by
         // the caller or by the background job's cancel path.
         if (signal?.aborted || error?.name === 'AbortError') throw error
-        return await failureResult({ id, entry, compiled, config, thread, checkpointed, error })
+        await recordStatus('failed')
+        const failed = await failureResult({ id, entry, compiled, config, thread, checkpointed, error })
+        const usageSummary = usageTracker?.summary()
+        return usageSummary === undefined
+          ? failed
+          : { ...failed, report: { durationMs: Date.now() - startedAt, usage: usageSummary } }
       }
       const interrupts = output?.__interrupt__
-      const state = toJsonSafe(withoutInterrupts(output))
+      const state = projectState(output, entry?.output)
       let steps
       if (thread !== undefined && typeof compiled.getState === 'function') {
         try {
@@ -1269,25 +1361,42 @@ export function apply(ctx, config) {
           // A non-checkpointed graph has no persisted step count.
         }
       }
-      const report = { durationMs: Date.now() - startedAt, ...(steps === undefined ? {} : { steps }) }
+      const usageSummary = usageTracker?.summary()
+      const report = {
+        durationMs: Date.now() - startedAt,
+        ...(steps === undefined ? {} : { steps }),
+        ...(usageSummary === undefined ? {} : { usage: usageSummary }),
+      }
       const head = {
         graph: id,
         mode,
         durable: checkpointed,
         ...(thread === undefined ? {} : { thread }),
         ...(requestedCheckpoint === undefined ? {} : { checkpoint: requestedCheckpoint }),
+        ...(pendingInterrupted.length === 0 ? {} : { pendingInterruptedThreads: pendingInterrupted }),
       }
+      const pendingHint = pendingInterrupted.length === 0
+        ? ''
+        : ` Other interrupted thread(s) for "${id}" are still waiting for resume: ${pendingInterrupted.join(', ')}. Resume or reject them before starting duplicates.`
       if (interrupts !== undefined) {
+        await recordStatus('interrupted')
         return {
           ...head,
           status: 'interrupted',
           interrupts: toJsonSafe(interrupts),
-          hint: 'Answer with `langgraph_run({ graph, thread, resume: <value> })`.',
+          hint: `Answer with \`langgraph_run({ graph, thread, resume: <value> })\`.${pendingHint}`,
           state,
           report,
         }
       }
-      return { ...head, status: 'completed', state, report }
+      await recordStatus('completed')
+      return {
+        ...head,
+        status: 'completed',
+        ...(pendingHint === '' ? {} : { hint: pendingHint.trim() }),
+        state,
+        report,
+      }
     })
   }
 
@@ -1323,7 +1432,8 @@ export function apply(ctx, config) {
             // Progress is best-effort; the graph must not fail on a job write.
           }
         })
-        const helpers = createHelpers(runExec, tracer, graphStore)
+        const usageTracker = createUsageTracker()
+        const helpers = createHelpers(runExec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage) })
         const done = (async () => {
           try {
             const compiled = await compile(entry, saver, helpers, graphStore)
@@ -1341,6 +1451,7 @@ export function apply(ctx, config) {
               checkpointed,
               args,
               tracer,
+              usageTracker,
               signal: controller.signal,
               sessionId,
               maxSteps: entry.maxSteps,
@@ -1413,7 +1524,8 @@ export function apply(ctx, config) {
     }
 
     const tracer = createTracer(exec, id, traceEnabled)
-    const helpers = createHelpers(exec, tracer, graphStore)
+    const usageTracker = createUsageTracker()
+    const helpers = createHelpers(exec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage) })
     const compiled = await compile(entry, saver, helpers, graphStore)
     const checkpointed = durable || compiled.checkpointer !== undefined
     if (requestedThread !== undefined && !checkpointed) {
@@ -1434,6 +1546,7 @@ export function apply(ctx, config) {
       checkpointed,
       args,
       tracer,
+      usageTracker,
       signal: exec?.signal,
       sessionId,
       maxSteps: entry.maxSteps,

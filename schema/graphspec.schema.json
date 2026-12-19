@@ -741,9 +741,17 @@
           "const": "gate"
         },
         "question": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "\\S"
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            {
+              "$ref": "#/$defs/prompt"
+            }
+          ],
+          "description": "Prompt shown at the gate: a non-empty string, or text parts and $state references joined in order."
         },
         "options": {
           "type": "array",

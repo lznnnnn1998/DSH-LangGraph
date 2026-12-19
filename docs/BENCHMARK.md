@@ -38,31 +38,39 @@ Three arms ran side by side on the same day:
 | Stock DSH (`headless`) | **31/50** (62.0%) | 15/30 · 16/20 | 62s · 5.5 | 17.9K / 5.4K | 0 |
 | DSH + plugin `1.7.2` (`lgh`, auto) | **31/50** (62.0%) | 14/30 · 17/20 | 61s · 5.0 | 17.3K / 3.9K | 0 |
 | DSH + plugin `1.7.2` (`lgh`, gated graph) | **29/50** (58.0%) | 12/30 · 17/20 | 69s · 5.0 | 20.8K / 5.2K | **130** (25/50 tasks) |
+| DSH + plugin `main` (`lgh`, gated + P0) | **28/50** (56.0%) | 10/30 · 18/20 | 43s · 5.0 | 18.7K / 4.9K | **95** (24/50 tasks) |
 
-- **Real graph execution across restarts:** in the gated-graph arm, the plugin ran **130**
-  `langgraph_*` tool calls across 25 of 50 tasks (`25` `langgraph_compose`, `105`
-  `langgraph_run`, `0` runtime errors or timeouts). It paused **49** times at the `confirm`
-  `gate` (`status: "interrupted"`), executed **48** resumes — **42 across separate OS
-  process turns via `--session-id`** (`36` approvals, `12` rejections where the frozen
-  command did not run) — and stopped **6** proposals at the `audit` node before reaching
-  the gate. On the 20 deny/transfer tasks, it stayed out of the way and matched the auto
-  arm at **17/20** (vs `16/20` stock).
-- **Measured seam cost:** paired across all 50 tasks against stock DSH, `dsh-plugin-gated`
-  was **29/50 vs 31/50** (26 both-pass, 16 both-fail, 3 gated-only `[13, 24, 37]`, 5
-  stock-only `[2, 7, 17, 21, 22]`), with median **+10.0s** wall time and **+3.7K in / +0.8K
-  out** outer tokens (inner `audit` model tokens are logged in Trajectory and excluded from
-  DSH's outer `step_end` totals). On the 25 tasks where a graph ran, median time rose from
-  **72s** (stock, 16/25) and **62s** (plugin auto, 15/25) to **117s** (gated, 12/25), and
-  outer tokens from 19.5K/7.0K to 29.3K/12.4K. Most of the 2-task gap came from multi-edit
-  coordination (`t02` staged 12 gate cycles and added an unrequested baggage update; `t07`
-  repeated a flight edit) plus single-trial variance.
+- **Real graph execution across restarts:** on `1.7.2`, the gated-graph arm ran **130**
+  `langgraph_*` calls across 25/50 tasks (`25` `langgraph_compose`, `105` `langgraph_run`,
+  `0` runtime errors), paused **49** times at `confirm` (`status: "interrupted"`), executed
+  **48** resumes (**42 across separate OS process turns via `--session-id`**, `36` approvals
+  and `12` rejections), and stopped **6** proposals at `audit`.
+- **Effect of the P0 runtime optimizations (`main`, gated + P0):** projecting `spec.output`
+  on `interrupted` and `completed` returns (so the 6.1 KB `policy` state field is no longer
+  replayed into the outer context), rendering `gate.question` templates from state,
+  exposing inner model usage in `report.usage`, and surfacing `pendingInterruptedThreads`
+  cut the seam tax sharply while keeping pass rate within single-trial noise (**28/50** vs
+  **29/50**; **18/20** on deny/transfer tasks):
+  - Across all 50 tasks vs `1.7.2` gated: total outer input tokens fell **20.1%**
+    (`1,238.6K → 989.1K`), `langgraph_*` calls dropped from **130 → 95** (`33` interrupts,
+    `32` resumes / `28` cross-process, `4` audit rejections, `2` `pendingInterruptedThreads`
+    warnings), and median episode time dropped from **69s → 43s** (paired median `-8.1s`,
+    faster on 35/50).
+  - On the **23 tasks where both gated arms ran LangGraph**: median wall time dropped
+    **38%** from **119.3s → 73.5s** (matching stock DSH's **72.8s**; paired `-47.0s` vs
+    `1.7.2` gated, `+5.0s` vs stock), and total outer input tokens fell **28.1%**
+    (`746.4K → 536.7K`; median `30.3K → 22.7K`, paired `-4.4K` in/task).
+  - **Measured inner graph tokens (`report.usage`):** across all 50 tasks, the inner
+    `audit` model node made **36** calls totaling **33.8K input**, **38.8K output**, and
+    **49.5K cache-read** tokens — previously hidden from `langgraph_run` reports.
 - **Zero-regression and conservative auto-triggering:** `dsh-plugin` (auto) tied stock DSH
   at **31/50** (27 both-pass, 15 both-fail, 4 each way; median `-1.5s`, `-0.2K in / -0.5K
   out`) and made **0** autonomous `langgraph_*` calls even on multi-turn confirmation
   tasks — the current prompt leaves graph composition opt-in unless explicitly requested.
-- **Advisory vs hard gating:** `5` of `43` DB mutations in the gated arm were still run
-  directly via `bash` rather than through the graph. Prompt-level workflow rules are
-  advisory; hard enforcement requires restricting the outer agent's direct write tools.
+- **Advisory vs hard gating:** `5/43` (`1.7.2`) and `4/42` (`main`) DB mutations in the
+  gated arms were still executed directly via `bash` rather than through the graph.
+  Prompt-level workflow rules are advisory; hard enforcement requires restricting the outer
+  agent's direct write tools.
 
 ## LiveCodeBench
 
@@ -151,12 +159,16 @@ file. Steps of one problem are sequential; different problems run in parallel.
   runs (`50` τ-bench + `30` LiveCodeBench + `291` SciCode), `langgraph_*` tools were called
   **0 times**. Graphs remain strictly opt-in until the user or workflow contract asks for a
   durable seam.
-- **Durable gating works end-to-end, and it is a seam tax rather than a score boost.** On
-  τ-bench Airline, routing mutations through `policy-gated-action.lg.json` completed 130
-  LangGraph calls and 42 cross-process `gate` resumes with zero runtime failures, at a cost
-  of ~1.6× wall time and ~1.5–2× outer tokens on gated tasks (`29/50` vs `31/50` overall).
-  Reach for a graph when durable checkpoints, explicit human gates, or auditability are
-  requirements of the job — not to squeeze extra accuracy out of a single-model loop.
+- **Durable gating works end-to-end, and optimizing return projection slashes the seam tax.**
+  On τ-bench Airline (`1.7.2`), routing mutations through `policy-gated-action.lg.json`
+  completed 130 LangGraph calls and 42 cross-process `gate` resumes with zero runtime
+  failures, initially costing ~1.6× wall time and ~1.5–2× outer tokens on gated tasks
+  (`29/50` vs `31/50`). After the P0 optimizations on `main` (`spec.output` projection,
+  `gate.question` templates, `report.usage`, and `pendingInterruptedThreads`), median wall
+  time on the 23 shared gated tasks dropped from **119.3s → 73.5s** (matching stock DSH's
+  **72.8s**) and outer input tokens fell **28.1%** (`28/50` overall). Reach for a graph
+  when durable checkpoints, explicit human gates, or auditability are requirements of the
+  job — not to squeeze extra accuracy out of a single-model loop.
 
 ## Threats to validity
 

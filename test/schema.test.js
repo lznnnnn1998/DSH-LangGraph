@@ -115,6 +115,12 @@ test('the schema rejects what the compiler rejects', () => {
     state: { __interrupt: { type: 'string', default: '' } },
     nodes: [{ id: 'write_note', do: 'set', values: { __interrupt: 'ok' } }],
   })), true)
+  // Gate questions accept both static strings and prompt-part arrays.
+  assert.equal(validate(baseSpec({
+    state: { summary: { type: 'string', default: '' }, decision: { type: 'string', default: '' } },
+    nodes: [{ id: 'ask', do: 'gate', question: ['Confirm: ', { $state: 'summary' }], out: { decision: 'text' } }],
+    edges: [{ from: 'START', to: 'ask' }, { from: 'ask', to: 'END' }],
+  })), true)
 })
 
 test('$schema is editor metadata, not part of the graph', () => {

@@ -157,6 +157,8 @@ export interface GraphModule {
   readonly tools?: readonly string[]
   /** Circuit breaker for this graph's runs; the run tool and caller can override it. */
   readonly maxSteps?: number
+  /** Optional list of state fields returned by `langgraph_run`; omitted returns full state. */
+  readonly output?: readonly string[]
   /** Return an uncompiled StateGraph (preferred) or a compiled graph. */
   build(api: GraphApi): unknown | Promise<unknown>
 }
@@ -230,7 +232,7 @@ export interface ComposeAgentNode {
 export interface ComposeGateNode {
   id: string
   do: 'gate'
-  question: string
+  question: string | PromptPart[]
   options?: string[]
   out: Record<string, Transform>
 }
