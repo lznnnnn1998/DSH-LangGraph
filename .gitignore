@@ -23,6 +23,7 @@ bench/lcb/
 bench/lib/
 bench/scicode/
 bench/swe/
+bench/tau/
 
 # Local demo inputs for the case study.
 .lg-big/

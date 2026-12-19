@@ -1,13 +1,68 @@
 # Benchmarking dsh-langgraph
 
-**Date:** 2026-12-09 (`1.7.2` plugin arms) · 2026-11-30 (`1.6.1` / stock / Claude baselines) ·
-**Plugin:** `1.7.2` (with the `1.6.1` snapshot retained for comparison) · **DSH:** local
-`deepseek-harness` checkout · **Model:** DeepSeek-V4.1-Flash (`deepseek-flash`) on every
-harness · **Host:** one macOS machine.
+**Date:** 2026-12-19 (`τ-bench` Airline, all three arms) · 2026-12-09 (`1.7.2` LiveCodeBench
+& SciCode) · 2026-11-30 (`1.6.1` / stock / Claude coding baselines) · **Plugin:** `1.7.2`
+(with the `1.6.1` snapshot retained for comparison) · **DSH:** local `deepseek-harness`
+checkout · **Model:** DeepSeek-V4.1-Flash (`deepseek-flash`) on every harness (and user
+simulator) · **Host:** one macOS machine.
 
-Two public benchmarks comparing the stock DSH ordinary loop, the plugin's ordinary loop
-(`1.6.1` and `1.7.2`), and Claude Code on identical tasks with the same model. This is a
-directional comparison, not a leaderboard.
+Three public benchmarks: **τ-bench (Airline)** evaluates multi-turn, policy-gated workflows
+where `dsh-langgraph` actually executes durable human-approval gates across OS process
+restarts; **LiveCodeBench** and **SciCode** evaluate single-file / sequential coding work
+as a non-regression and overhead check. This is a directional comparison, not a leaderboard.
+
+## τ-bench (Airline)
+
+All 50 official test tasks from `sierra-research/tau-bench` (commit `59a200c`, `airline`
+domain): 30 tasks requiring one or more database mutations (booking, modifying, or
+cancelling reservations, or issuing certificates) and 20 read-only, policy-deny, or
+human-transfer tasks. Every task runs as a multi-turn conversation between the agent and
+`tau-bench`'s official LLM user simulator (`deepseek-flash`, `temperature=0`, max 20 turns).
+Each user turn launches a new `dsh headless --session-id <id>` process against an isolated
+in-memory copy of the official database exposed only through `airline_api.py` over loopback
+HTTP. Grading uses `tau-bench`'s official deterministic reward: exact SHA-256 match of the
+final database state plus required output assertions.
+
+Three arms ran side by side on the same day:
+
+- **Stock DSH (`headless`)**: ordinary loop, no plugin.
+- **DSH + plugin `1.7.2` (`lgh`, auto)**: identical prompt to stock; the model decides on
+  its own whether to use `langgraph_*`.
+- **DSH + plugin `1.7.2` (`lgh`, gated graph)**: stages database-updating calls through a
+  generic 4-node GraphSpec JSON workflow (`policy-gated-action.lg.json`: `read_policy` →
+  `audit` structured-output `model` node → `confirm` durable `gate` → `execute` `bash` tool
+  node only when `verdict.compliant == true` and `decision == "Approve"`).
+
+| Harness | Pass (`pass^1`) | DB-mutation / deny-transfer | Median time · turns | Median outer tokens in / out | `langgraph_*` calls |
+|---|---:|---|---:|---:|---|
+| Stock DSH (`headless`) | **31/50** (62.0%) | 15/30 · 16/20 | 62s · 5.5 | 17.9K / 5.4K | 0 |
+| DSH + plugin `1.7.2` (`lgh`, auto) | **31/50** (62.0%) | 14/30 · 17/20 | 61s · 5.0 | 17.3K / 3.9K | 0 |
+| DSH + plugin `1.7.2` (`lgh`, gated graph) | **29/50** (58.0%) | 12/30 · 17/20 | 69s · 5.0 | 20.8K / 5.2K | **130** (25/50 tasks) |
+
+- **Real graph execution across restarts:** in the gated-graph arm, the plugin ran **130**
+  `langgraph_*` tool calls across 25 of 50 tasks (`25` `langgraph_compose`, `105`
+  `langgraph_run`, `0` runtime errors or timeouts). It paused **49** times at the `confirm`
+  `gate` (`status: "interrupted"`), executed **48** resumes — **42 across separate OS
+  process turns via `--session-id`** (`36` approvals, `12` rejections where the frozen
+  command did not run) — and stopped **6** proposals at the `audit` node before reaching
+  the gate. On the 20 deny/transfer tasks, it stayed out of the way and matched the auto
+  arm at **17/20** (vs `16/20` stock).
+- **Measured seam cost:** paired across all 50 tasks against stock DSH, `dsh-plugin-gated`
+  was **29/50 vs 31/50** (26 both-pass, 16 both-fail, 3 gated-only `[13, 24, 37]`, 5
+  stock-only `[2, 7, 17, 21, 22]`), with median **+10.0s** wall time and **+3.7K in / +0.8K
+  out** outer tokens (inner `audit` model tokens are logged in Trajectory and excluded from
+  DSH's outer `step_end` totals). On the 25 tasks where a graph ran, median time rose from
+  **72s** (stock, 16/25) and **62s** (plugin auto, 15/25) to **117s** (gated, 12/25), and
+  outer tokens from 19.5K/7.0K to 29.3K/12.4K. Most of the 2-task gap came from multi-edit
+  coordination (`t02` staged 12 gate cycles and added an unrequested baggage update; `t07`
+  repeated a flight edit) plus single-trial variance.
+- **Zero-regression and conservative auto-triggering:** `dsh-plugin` (auto) tied stock DSH
+  at **31/50** (27 both-pass, 15 both-fail, 4 each way; median `-1.5s`, `-0.2K in / -0.5K
+  out`) and made **0** autonomous `langgraph_*` calls even on multi-turn confirmation
+  tasks — the current prompt leaves graph composition opt-in unless explicitly requested.
+- **Advisory vs hard gating:** `5` of `43` DB mutations in the gated arm were still run
+  directly via `bash` rather than through the graph. Prompt-level workflow rules are
+  advisory; hard enforcement requires restricting the outer agent's direct write tools.
 
 ## LiveCodeBench
 
@@ -88,41 +143,59 @@ file. Steps of one problem are sequential; different problems run in parallel.
 
 ## What this says
 
-- **The plugin does not slow down ordinary work.** On `1.7.2` it matched stock DSH on
-  LiveCodeBench (29/30 each, same single miss) and tied stock DSH on SciCode's clean-exit
-  sub-steps (198/277 vs 199/277; 206/291 vs 199/291 overall), with flat token usage.
-- **No graph was composed on either public benchmark.** Across all 321 ordinary coding runs
-  in `1.7.2` (30 LiveCodeBench + 291 SciCode sub-steps), `langgraph_*` tools were called
-  **0 times**. Neither benchmark has a seam the graph tools are for — no unknown fan-out,
-  no human signature, no pause across a restart — so the ordinary loop stayed the default.
+- **Installing the plugin has zero cost on ordinary work.** Across all three public suites
+  with identical prompts, `dsh-plugin 1.7.2` matched stock DSH: **31/50 vs 31/50** on
+  τ-bench Airline, **29/30 vs 29/30** on LiveCodeBench, and **198/277 vs 199/277** on
+  SciCode's clean-exit sub-steps (206/291 vs 199/291 overall).
+- **The model does not self-select graphs under the current prompt.** Across 371 unprompted
+  runs (`50` τ-bench + `30` LiveCodeBench + `291` SciCode), `langgraph_*` tools were called
+  **0 times**. Graphs remain strictly opt-in until the user or workflow contract asks for a
+  durable seam.
+- **Durable gating works end-to-end, and it is a seam tax rather than a score boost.** On
+  τ-bench Airline, routing mutations through `policy-gated-action.lg.json` completed 130
+  LangGraph calls and 42 cross-process `gate` resumes with zero runtime failures, at a cost
+  of ~1.6× wall time and ~1.5–2× outer tokens on gated tasks (`29/50` vs `31/50` overall).
+  Reach for a graph when durable checkpoints, explicit human gates, or auditability are
+  requirements of the job — not to squeeze extra accuracy out of a single-model loop.
 
 ## Threats to validity
 
-One run per cell, one model, one host.
+One run per cell (`pass^1`), one model (`deepseek-flash`), one host.
 
-- **Cross-date comparison:** the `1.7.2` plugin arms ran on 2026-12-09 against the same
-  pinned datasets, while the stock DSH, `1.6.1` plugin and Claude Code baselines are from
-  2026-11-30. Server-side latency, caching or serving updates between dates can shift
-  wall-clock times independently of plugin changes.
+- **Simulated user and protocol differences (τ-bench):** `tau-bench` uses an LLM user
+  simulator (`deepseek-flash`, `temperature=0`), which introduces stochastic conversation
+  drift even at temperature 0; `pass^1` differences of 1–3 tasks are within single-trial
+  variance. DSH agents invoke the 14 official tools through `airline_api.py` via `bash`
+  rather than native function-calling schemas, so results are comparable across the three
+  DSH arms rather than directly against published native tool-calling leaderboards.
+- **Cross-date comparison (coding suites):** the `1.7.2` LiveCodeBench and SciCode arms ran
+  on 2026-12-09 against the same pinned datasets, while the stock DSH, `1.6.1` plugin and
+  Claude Code baselines are from 2026-11-30. All three τ-bench Airline arms ran together on
+  2026-12-19 (tasks 0–32 at concurrency 10; after a quota top-up, tasks 33–49 and task 30
+  gated resumed at concurrency 4, with quota-aborted rows discarded and re-run cleanly).
 - **Concurrency:** LiveCodeBench `1.7.2` ran five tasks in parallel (sequential in
   `1.6.1`); SciCode `1.7.2` ran five chains in parallel for the first 41 steps and ten
   chains for the remaining 250 steps (five chains in `1.6.1`).
 - **Environment and tool surfaces:** 31 of 291 SciCode test assertions import
   `scicode.compare.cmp`, which is not installed on this host and fails identically on every
   arm that runs grading. DSH's `headless` and `lgh` profiles expose built-in `web_search`
-  and `web_fetch` tools (invoked on 2/30 LiveCodeBench tasks and 59/291 SciCode steps in
-  `1.7.2`), whereas the Claude Code arm was limited to file tools and `python3` via
-  `--allowedTools`.
+  and `web_fetch` tools (invoked on 2/30 LiveCodeBench tasks, 59/291 SciCode steps, and 2
+  calls in τ-bench gated), whereas the Claude Code arm was limited to file tools and
+  `python3` via `--allowedTools`.
 - **Chaining and accounting:** SciCode sub-steps are chained so an early failure cascades;
-  three `1.6.1` LiveCodeBench cells were re-run after a budget change; token accounting
-  differs by harness and includes cache reads. Treat differences of a few tasks or steps
-  as noise.
+  three `1.6.1` LiveCodeBench cells were re-run after a budget change; DSH `step_end`
+  counts outer agent tokens (excluding inner `langgraph:model` node calls logged in
+  Trajectory); Claude Code input counts include cache reads. Treat differences of a few
+  tasks or steps as noise.
 
 ## Data and method
 
+- τ-bench (Airline): `sierra-research/tau-bench` (commit `59a200c`), all 50 test tasks,
+  official policy (`wiki.md`), 14 official tools, and official deterministic database-hash
+  and output grader.
 - LiveCodeBench: `livecodebench/code_generation_lite`, file `test6.jsonl`, 30 problems
   chosen by a fixed seed; grading is the benchmark's private tests.
 - SciCode: `SciCode1/SciCode` problems plus the official numeric targets
   (`test_data.h5`), graded with the authors' assertions.
-- The harness used for both arms is kept outside this repository; the numbers above are
-  produced by running the same task text, model and judge through each harness.
+- The harness used for all three suites is kept outside this repository; the numbers above
+  are produced by running the same task text, model and judge through each harness.
