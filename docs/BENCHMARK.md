@@ -1,8 +1,9 @@
 # Benchmarking dsh-langgraph
 
-**Date:** 2026-12-19 (`τ-bench` Airline, all three arms) · 2026-12-09 (`1.7.2` LiveCodeBench
-& SciCode) · 2026-11-30 (`1.6.1` / stock / Claude coding baselines) · **Plugin:** `1.7.2`
-(with the `1.6.1` snapshot retained for comparison) · **DSH:** local `deepseek-harness`
+**Date:** 2026-12-19–20 (`τ-bench` Airline, baseline + P0/P1/P2 + 2-node hard gate) · 2026-12-09 (`1.7.2` LiveCodeBench
+& SciCode) · 2026-11-30 (`1.6.1` / stock / Claude coding baselines) · **Plugin:** `main`
+(`1.7.2` + runtime/gating upgrades, with `1.7.2` and `1.6.1` snapshots retained for
+comparison) · **DSH:** local `deepseek-harness`
 checkout · **Model:** DeepSeek-V4.1-Flash (`deepseek-flash`) on every harness (and user
 simulator) · **Host:** one macOS machine.
 
@@ -37,9 +38,10 @@ Three arms ran side by side on the same day:
 |---|---:|---|---:|---:|---|
 | Stock DSH (`headless`) | **31/50** (62.0%) | 15/30 · 16/20 | 62s · 5.5 | 17.9K / 5.4K | 0 |
 | DSH + plugin `1.7.2` (`lgh`, auto) | **31/50** (62.0%) | 14/30 · 17/20 | 61s · 5.0 | 17.3K / 3.9K | 0 |
-| DSH + plugin `1.7.2` (`lgh`, gated graph) | **29/50** (58.0%) | 12/30 · 17/20 | 69s · 5.0 | 20.8K / 5.2K | **130** (25/50 tasks) |
-| DSH + plugin `main` (`lgh`, gated + P0) | **28/50** (56.0%) | 10/30 · 18/20 | 43s · 5.0 | 18.7K / 4.9K | **95** (24/50 tasks) |
-| DSH + plugin `main` (`lgh`, hard-gated + P1/P2) | **27/50** (54.0%) | 9/30 · 18/20 | 55s · 5.5 | 20.0K / 6.1K | **133** (27/50 tasks) |
+| DSH + plugin `1.7.2` (`lgh`, 4-node gated) | **29/50** (58.0%) | 12/30 · 17/20 | 69s · 5.0 | 20.8K / 5.2K | **130** (25/50 tasks) |
+| DSH + plugin `main` (`lgh`, 4-node gated + P0) | **28/50** (56.0%) | 10/30 · 18/20 | 43s · 5.0 | 18.7K / 4.9K | **95** (24/50 tasks) |
+| DSH + plugin `main` (`lgh`, 4-node hard-gated + P1/P2) | **27/50** (54.0%) | 9/30 · 18/20 | 55s · 5.5 | 20.0K / 6.1K | **133** (27/50 tasks) |
+| DSH + plugin `main` (`lgh`, 2-node hard-gated, no `audit`) | **30/50** (60.0%) | 11/30 · 19/20 | **36s** · 5.0 | 18.6K / 4.3K | **100** (25/50 tasks) |
 
 - **Real graph execution across restarts:** on `1.7.2`, the gated-graph arm ran **130**
   `langgraph_*` calls across 25/50 tasks (`25` `langgraph_compose`, `105` `langgraph_run`,
@@ -82,6 +84,33 @@ Three arms ran side by side on the same day:
   `57` vs `36` inner calls, `83.7K in / 54.8K out`), confirming that strict policy
   auditing should stay at default reasoning while reserving low reasoning for mechanical
   `map` extraction.
+- **Removing the redundant same-model `audit` node (`main`, 2-node hard-gated):** forensic
+  audit of the 150 earlier 4-node gated runs showed the inner `audit` `model` node saved
+  **0** tasks that stock DSH failed, while breaking **8** runs that stock DSH passed via
+  false-positive rejections (e.g., hallucinating extra baggage calls or rejecting `&&`
+  chains). Simplifying `gallery/specs/policy-gated-action.lg.json` to a pure deterministic
+  2-node graph (`confirm` `gate` → `execute` `bash`, `0` inner LLM calls) while keeping
+  monotonic `config.gatedTools` enforcement recovered both accuracy and efficiency:
+  - **Pass rate rebounded to 30/50 (60.0%)** (`11/30` DB-mutation, **19/20** deny/transfer,
+    highest of any arm), within 1 task of stock DSH (`31/50`). Previously `audit`-broken
+    tasks (`t05`, `t06`, `t07`) all recovered to pass; inspecting the 4 remaining tasks where
+    stock passed and 2-node failed (`t02`, `t04`, `t08`, `t30`) showed pure model/simulator
+    variance or upstream `tau-bench` quirks rather than graph failures.
+  - **Zero inner LLM overhead and near-stock outer cost:** `0` inner model calls (`0` inner
+    tokens vs `57` calls / `83.7K in / 54.8K out` in 4-node P1/P2); across all 50 tasks,
+    total tokens dropped to **955.9K in / 398.7K out** (`-20.6% in / -26.0% out` vs 4-node
+    P1/P2 total, `+6.3% in / +11.7% out` vs stock DSH's `899.1K / 357.0K`) across **840**
+    outer steps (vs `809` stock, `833` auto, `938–944` 4-node gated). On the 25 tasks that
+    invoked LangGraph, median wall time fell **41.4%** vs `1.7.2` gated (**117.2s → 68.7s**,
+    stock **75.2s**) and outer input tokens fell **31.7%** (`785.1K → 536.0K`, stock
+    `479.8K`). Overall median episode time was **36s** (faster than `1.7.2` gated on 42/50,
+    paired `-16.9s`; note cross-run wall time also reflects API latency).
+  - **Full hard-gate compliance:** **100** `langgraph_*` calls (`25` compose, `73` run, `2`
+    threads), **37** durable `confirm` interrupts, **36** resumes (**36/36 cross-process**
+    across `--session-id` restarts; `31` approvals, `5` rejections; 1 staged action left
+    unapproved when the customer ended the chat), `0` audit rejections, `0` duplicate
+    pending-thread warnings, `0` runtime errors, and **0/44** real direct-bash DB mutations
+    verified across all 50 raw session logs.
 
 ## LiveCodeBench
 
@@ -170,16 +199,21 @@ file. Steps of one problem are sequential; different problems run in parallel.
   runs (`50` τ-bench + `30` LiveCodeBench + `291` SciCode), `langgraph_*` tools were called
   **0 times**. Graphs remain strictly opt-in until the user or workflow contract asks for a
   durable seam.
-- **Durable gating works end-to-end, and optimizing return projection slashes the seam tax.**
-  On τ-bench Airline (`1.7.2`), routing mutations through `policy-gated-action.lg.json`
-  completed 130 LangGraph calls and 42 cross-process `gate` resumes with zero runtime
-  failures, initially costing ~1.6× wall time and ~1.5–2× outer tokens on gated tasks
-  (`29/50` vs `31/50`). After the P0 optimizations on `main` (`spec.output` projection,
-  `gate.question` templates, `report.usage`, and `pendingInterruptedThreads`), median wall
-  time on the 23 shared gated tasks dropped from **119.3s → 73.5s** (matching stock DSH's
-  **72.8s**) and outer input tokens fell **28.1%** (`28/50` overall). Reach for a graph
-  when durable checkpoints, explicit human gates, or auditability are requirements of the
-  job — not to squeeze extra accuracy out of a single-model loop.
+- **Durable gating works end-to-end — keep the gate deterministic, skip redundant same-model
+  self-audits.** On τ-bench Airline, the initial 4-node spec with an inner same-model
+  `audit` node incurred heavy seam tax (`69s` median, `1.5–2×` outer tokens on gated tasks)
+  and dragged accuracy down (`29 → 28 → 27/50`) through false-positive self-rejections
+  (doubled when `audit` ran at `reasoningEffort: "low"`). After the runtime upgrades on
+  `main` (`spec.output` projection, `gate.question` templates, `config.gatedTools` hard
+  gating via `ctx.tools.guard()`) and simplifying `policy-gated-action.lg.json` to a pure
+  deterministic 2-node graph (`confirm` → `execute`, `0` inner LLM calls), accuracy
+  rebounded to **30/50 (60.0%)** (within 1 task of stock DSH's **31/50**), with **36/36**
+  cross-process gate resumes, **0/44** direct-bash DB bypasses, **0** inner LLM tokens, and
+  only **+6.3% input / +11.7% output** total token overhead across all 50 tasks (`36s`
+  median wall time). Reach for a graph when durable checkpoints, monotonic hard tool gates,
+  or explicit human approval boundaries are requirements of the job — and reserve inner
+  `model` audit nodes for genuinely distinct stronger verifiers or external rule checks, not
+  a second copy of the same model.
 
 ## Threats to validity
 
@@ -189,13 +223,15 @@ One run per cell (`pass^1`), one model (`deepseek-flash`), one host.
   simulator (`deepseek-flash`, `temperature=0`), which introduces stochastic conversation
   drift even at temperature 0; `pass^1` differences of 1–3 tasks are within single-trial
   variance. DSH agents invoke the 14 official tools through `airline_api.py` via `bash`
-  rather than native function-calling schemas, so results are comparable across the three
-  DSH arms rather than directly against published native tool-calling leaderboards.
+  rather than native function-calling schemas, so results are comparable across the DSH
+  arms rather than directly against published native tool-calling leaderboards.
 - **Cross-date comparison (coding suites):** the `1.7.2` LiveCodeBench and SciCode arms ran
   on 2026-12-09 against the same pinned datasets, while the stock DSH, `1.6.1` plugin and
-  Claude Code baselines are from 2026-11-30. All three τ-bench Airline arms ran together on
-  2026-12-19 (tasks 0–32 at concurrency 10; after a quota top-up, tasks 33–49 and task 30
-  gated resumed at concurrency 4, with quota-aborted rows discarded and re-run cleanly).
+  Claude Code baselines are from 2026-11-30. The three baseline τ-bench Airline arms ran
+  together on 2026-12-19 (tasks 0–32 at concurrency 10; after a quota top-up, tasks 33–49
+  and task 30 gated resumed at concurrency 4, with quota-aborted rows discarded and re-run
+  cleanly); the three follow-up `main` gated arms (P0, P1/P2, and 2-node hard-gated) each
+  ran cleanly across all 50 tasks at concurrency 4 on 2026-12-19–20.
 - **Concurrency:** LiveCodeBench `1.7.2` ran five tasks in parallel (sequential in
   `1.6.1`); SciCode `1.7.2` ran five chains in parallel for the first 41 steps and ten
   chains for the remaining 250 steps (five chains in `1.6.1`).

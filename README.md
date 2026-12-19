@@ -81,7 +81,7 @@ answers, and the same thread resumes. Six copyable specs live in the
 | [Incident triage](gallery/specs/incident-triage.lg.json) | read logs, classify, ask whether to page | yes |
 | [Data extract](gallery/specs/data-extract.lg.json) | one JSON record per file, one JSON array | no |
 | [Approval plan](gallery/specs/approval-plan.lg.json) | plan with tools, approve, execute, write | yes |
-| [Policy-gated action](gallery/specs/policy-gated-action.lg.json) | read policy, audit command, pause at templated gate, execute | yes |
+| [Policy-gated action](gallery/specs/policy-gated-action.lg.json) | freeze a command at a templated durable gate, execute only on approval | yes |
 
 Open the [visual gallery](https://lznnnnn1998.github.io/DSH-LangGraph/gallery/) for prompts.
 `path` is relative to the session workspace: copy a spec there first, or pass its JSON as

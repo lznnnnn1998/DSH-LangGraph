@@ -2,24 +2,8 @@
   "$schema": "https://raw.githubusercontent.com/lznnnnn1998/DSH-LangGraph/main/schema/graphspec.schema.json",
   "ir": 1,
   "name": "policy-gated-action",
-  "description": "Read a policy document, audit a proposed consequential command against every substantive rule, pause at a durable human gate with the rendered action summary, and execute the frozen command only if both audit and user approve.",
+  "description": "Pause a proposed consequential command at a durable human gate with a rendered summary, and execute the frozen command only if the user approves.",
   "state": {
-    "verdict": {
-      "type": "json",
-      "default": {}
-    },
-    "decision": {
-      "type": "string",
-      "default": ""
-    },
-    "result": {
-      "type": "string",
-      "default": ""
-    },
-    "policy_path": {
-      "type": "string",
-      "default": "policy.md"
-    },
     "summary": {
       "type": "string",
       "default": ""
@@ -28,69 +12,21 @@
       "type": "string",
       "default": ""
     },
-    "policy": {
+    "decision": {
+      "type": "string",
+      "default": ""
+    },
+    "result": {
       "type": "string",
       "default": ""
     }
   },
   "nodes": [
     {
-      "id": "read_policy",
-      "do": "tool",
-      "tool": "read",
-      "args": {
-        "file_path": {
-          "$state": "policy_path"
-        }
-      },
-      "out": {
-        "policy": "text"
-      }
-    },
-    {
-      "id": "audit",
-      "do": "model",
-      "system": "You are a strict, accurate policy compliance auditor. Check whether the proposed action summary and command obey every substantive rule in the policy document. Return JSON only.",
-      "prompt": [
-        "## Policy Document\n",
-        {
-          "$state": "policy"
-        },
-        "\n\n## Proposed Action & Verified Facts\n",
-        {
-          "$state": "summary"
-        },
-        "\n\n## Exact Command to Execute\n",
-        {
-          "$state": "command"
-        },
-        "\n\nAudit the proposed command against every substantive rule in the policy. Explicit user confirmation is collected by the downstream confirm gate node — do NOT mark compliant=false solely because user confirmation has not yet occurred. Set compliant=true if every substantive rule is satisfied; otherwise set compliant=false and explain the exact violation concisely in issues."
-      ],
-      "schema": {
-        "type": "object",
-        "properties": {
-          "compliant": {
-            "type": "boolean"
-          },
-          "issues": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "compliant",
-          "issues"
-        ],
-        "additionalProperties": false
-      },
-      "out": {
-        "verdict": "json"
-      }
-    },
-    {
       "id": "confirm",
       "do": "gate",
       "question": [
-        "Policy audit passed. Confirm this consequential action before execution:\n",
+        "Confirm this consequential action before execution:\n",
         {
           "$state": "summary"
         }
@@ -111,7 +47,7 @@
         "command": {
           "$state": "command"
         },
-        "description": "Execute policy-audited and user-approved command"
+        "description": "Execute user-approved consequential command"
       },
       "out": {
         "result": "text"
@@ -121,29 +57,7 @@
   "edges": [
     {
       "from": "START",
-      "to": "read_policy"
-    },
-    {
-      "from": "read_policy",
-      "to": "audit"
-    },
-    {
-      "from": "audit",
-      "to": "confirm",
-      "when": {
-        "op": "eq",
-        "args": [
-          {
-            "$state": "verdict.compliant"
-          },
-          true
-        ]
-      }
-    },
-    {
-      "from": "audit",
-      "to": "END",
-      "when": true
+      "to": "confirm"
     },
     {
       "from": "confirm",
@@ -169,10 +83,9 @@
     }
   ],
   "output": [
-    "verdict",
     "decision",
     "result",
     "summary"
   ],
-  "maxSteps": 15
+  "maxSteps": 10
 }
