@@ -60,10 +60,12 @@ module.
   `agent`, `gate`, `map`, `set`, `subagent`. `out` transforms convert a result into a
   typed state value; guards are structured (`eq`, `in`, `gt`, …) and never `eval`.
   Edges are sequence (one unconditional), choice (conditional in order), or static
-  fan-out (two or more unconditional). A node with multiple incoming edges joins.
+  fan-out (two or more unconditional). Branches of equal length meet in one superstep;
+  where branches of different lengths meet, the node sets `join: true`, which compiles to
+  a LangGraph barrier (a multi-source edge) that waits for every incoming edge.
 - **Compiler.** `compose/schema.js` validates with exact IR paths and budgets,
-  `compose/analysis.js` computes Tarjan SCCs, reachability, and the writer/reducer
-  contract, `compose/build.js` emits the `StateGraph`, and `compose/nodes.js` executes
+  `compose/analysis.js` computes Tarjan SCCs, reachability, the writer/reducer
+  contract, and where parallel branches meet, `compose/build.js` emits the `StateGraph`, and `compose/nodes.js` executes
   one node. The compiler calls no model and performs no I/O.
 - **Specs.** `langgraph_specs` stores one immutable record per content id
   (`lg_adhoc_<24 hex>`), capped at 64 per session and owned by the composing session.

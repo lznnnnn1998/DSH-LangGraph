@@ -145,6 +145,8 @@ A `$state` reference names a top-level field. A dotted path (`data.answer`) read
 | `set` | `values` | Literal or `$state` assignments, no arithmetic. |
 | `map` | `over`, `body`, `maxItems?`, `maxConcurrency?` | Dynamic fan-out over a `string[]` or `number[]` field. |
 
+Any node may also set `join: true` to wait for all of its incoming edges; see Edges.
+
 `prompt` is an array of strings and `$state` references, concatenated exactly as written.
 `args` and `set.values` may contain nested literals and references. A tool node's `args`
 are passed unchanged to the DSH tool; use the tool's own argument names (`glob {pattern}`,
@@ -157,6 +159,12 @@ or an array of strings and `$state` references rendered at the gate (just like `
 Ask the user, then resume the same thread with `resume: <raw answer>`. `options` are labels
 only; the resume value goes through `out`. For label answers use `out: { decision: "text" }`
 and an `eq` guard; `bool` accepts only `true`/`false`.
+
+A gate's answer is a routing input, not an authorization. When the profile sets
+`config.gatedTools`, a call to a gated tool needs its own approval: by default
+(`gateApproval: "ask"`) the plugin asks the user in DSH's question card about the exact
+call, whatever the gate answered; with `gateApproval: "resume"` (headless sessions where
+the user answers in chat) resuming an untouched paused gate allows one gated call.
 
 When a spec declares `output`, `langgraph_run` projects the returned `state` to those
 fields on both `interrupted` and `completed` results (the full state stays in the
@@ -207,9 +215,22 @@ Each node's outgoing edges are exactly one of:
 3. **parallel** — two or more unconditional edges = static fan-out.
 
 Do not mix conditional and unconditional edges from one node. `START` has no incoming
-edges; `END` has no outgoing edges; `START` edges are unconditional. A node with multiple
-incoming edges waits for all of them (LangGraph's implicit join). Cycles are allowed and
+edges; `END` has no outgoing edges; `START` edges are unconditional. Cycles are allowed and
 analyzed as strongly connected components; `maxSteps` bounds them.
+
+A node runs once for every superstep in which one of its incoming edges fires. Parallel
+branches of equal length meet in one superstep, so their shared target runs once. Branches
+of different lengths, or a branch with a loop, would reach it at different steps and run it
+once per arrival, so the compiler rejects that shape unless the target sets `join: true`:
+
+```json
+{ "id": "merge", "do": "model", "join": true, "prompt": ["..."], "out": { "summary": "text" } }
+```
+
+A join compiles to LangGraph's multi-source edge, a barrier that waits until every
+incoming edge has fired. Every edge into a join must be unconditional, and none may come
+from `START`. To join a branch that ends in a choice, send the choice to one node first
+and join that node. A join input must not sit on a loop that avoids the join.
 
 ## Map
 

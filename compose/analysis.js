@@ -189,6 +189,183 @@ export function fanOutProblems(spec, analysis) {
 }
 
 /**
+ * Supersteps from a node starting to its successors starting. A map compiles
+ * into a dispatcher, the item bodies, and a hidden join, so its successors start
+ * three supersteps after the map does.
+ */
+function stepsThrough(node) {
+  return node?.do === 'map' ? 3 : 1
+}
+
+/** Successor node ids of one node (END excluded), sorted and deduplicated. */
+function nodeSuccessors(analysis, id) {
+  return [...new Set(
+    (analysis.outgoing.get(id) ?? [])
+      .map(edge => edge.to)
+      .filter(target => analysis.nodes.has(target)),
+  )].sort()
+}
+
+/**
+ * Ids on a cycle (an SCC of two or more nodes, or a self-loop) when edges are
+ * followed with `next` inside `members`.
+ */
+function cyclicIds(members, next) {
+  const within = id => next(id).filter(target => members.has(target))
+  const cyclic = new Set()
+  for (const component of tarjan(members, within)) {
+    if (component.length > 1 || within(component[0]).includes(component[0])) {
+      for (const id of component) cyclic.add(id)
+    }
+  }
+  return cyclic
+}
+
+/**
+ * When each node of one parallel branch can start, in supersteps after the
+ * branch head starts. The walk never re-enters `fork` (the fan-out source) and
+ * stops at a join node, which re-synchronizes the branches. A node on a cycle,
+ * or after one, gets `Infinity`: its timing depends on how often the loop runs.
+ * @param {object} analysis - the result of `analyze(spec)`.
+ * @param {string} head - the branch's first node.
+ * @param {string} fork - the node or START the branches fan out from.
+ * @returns {Map<string, Set<number>>} node id -> the offsets it can start at.
+ */
+function branchOffsets(analysis, head, fork) {
+  const next = id => analysis.nodes.get(id)?.join === true
+    ? []
+    : nodeSuccessors(analysis, id).filter(target => target !== fork)
+  const members = new Set([head])
+  const queue = [head]
+  while (queue.length > 0) {
+    for (const target of next(queue.shift())) {
+      if (members.has(target)) continue
+      members.add(target)
+      queue.push(target)
+    }
+  }
+
+  const unbounded = new Set(cyclicIds(members, next))
+  const spread = [...unbounded]
+  while (spread.length > 0) {
+    for (const target of next(spread.shift())) {
+      if (unbounded.has(target)) continue
+      unbounded.add(target)
+      spread.push(target)
+    }
+  }
+
+  // What is left is acyclic; walk it in topological order (Kahn).
+  const acyclic = [...members].filter(id => !unbounded.has(id))
+  const inside = new Set(acyclic)
+  const pending = new Map(acyclic.map(id => [id, 0]))
+  for (const id of acyclic) {
+    for (const target of next(id)) {
+      if (inside.has(target)) pending.set(target, pending.get(target) + 1)
+    }
+  }
+  const offsets = new Map()
+  for (const id of unbounded) offsets.set(id, new Set([Infinity]))
+  if (inside.has(head)) offsets.set(head, new Set([0]))
+  const ready = acyclic.filter(id => pending.get(id) === 0)
+  while (ready.length > 0) {
+    const id = ready.shift()
+    const from = offsets.get(id) ?? new Set()
+    const cost = stepsThrough(analysis.nodes.get(id))
+    for (const target of next(id)) {
+      if (!inside.has(target)) continue
+      if (!offsets.has(target)) offsets.set(target, new Set())
+      for (const offset of from) offsets.get(target).add(offset + cost)
+      pending.set(target, pending.get(target) - 1)
+      if (pending.get(target) === 0) ready.push(target)
+    }
+  }
+  return offsets
+}
+
+/** "2 steps", "1 or 3 steps", or "a loop", for a set of start offsets. */
+function describeOffsets(offsets) {
+  if (offsets.has(Infinity)) return 'a loop'
+  const sorted = [...offsets].sort((left, right) => left - right)
+  return `${sorted.join(' or ')} ${sorted.length === 1 && sorted[0] === 1 ? 'step' : 'steps'}`
+}
+
+/**
+ * Validate where parallel branches meet. LangGraph runs a node once for every
+ * superstep in which one of its incoming edges fires, so a node reached by
+ * static fan-out branches of different lengths runs once per arrival, and a
+ * node after a loop in one branch runs at an unknown step. Such a node needs
+ * `join: true`, which compiles to a barrier that waits for every incoming edge.
+ * Branches of equal length still meet in one superstep and need no join.
+ *
+ * A join input that can run again before the join does (it is on a loop that
+ * avoids the join) would complete the barrier early, so it is rejected too.
+ * @param {object} spec - a structurally valid GraphSpec.
+ * @param {object} analysis - the result of `analyze(spec)`.
+ * @returns {Array<{ path: string, message: string, expected?: string }>} problems.
+ */
+export function joinProblems(spec, analysis) {
+  const problems = []
+  const uneven = new Map()
+  for (const fork of [START, ...analysis.nodes.keys()]) {
+    const heads = [...new Set(
+      (analysis.outgoing.get(fork) ?? [])
+        .filter(edge => edge.when === undefined)
+        .map(edge => edge.to)
+        .filter(target => analysis.nodes.has(target) && target !== fork),
+    )].sort()
+    if (heads.length < 2) continue
+    const branches = heads.map(head => [head, branchOffsets(analysis, head, fork)])
+    for (const [id, node] of analysis.nodes) {
+      if (node.join === true || id === fork || uneven.has(id)) continue
+      const arrivals = branches
+        .filter(([, offsets]) => offsets.has(id))
+        .map(([head, offsets]) => [head, offsets.get(id)])
+      if (arrivals.length < 2) continue
+      const steps = new Set(arrivals.flatMap(([, offsets]) => [...offsets]))
+      if (steps.size === 1 && !steps.has(Infinity)) continue
+      const detail = arrivals.map(([head, offsets]) => `via "${head}" after ${describeOffsets(offsets)}`).join(', ')
+      uneven.set(id, {
+        path: `nodes.${id}`,
+        message: `parallel branches from "${fork}" reach "${id}" at different steps (${detail}), `
+          + `so "${id}" would run once per arrival; set "join": true on "${id}" to wait for every incoming edge, `
+          + 'or give the branches the same length',
+        expected: 'join: true',
+      })
+    }
+  }
+  // Report where branches first meet, not every node downstream of that.
+  const downstream = new Map([...uneven.keys()].map(id => [id, reachable(analysis.outgoing, [id])]))
+  for (const [id, problem] of uneven) {
+    const shadowed = [...uneven.keys()].some(other => other !== id
+      && downstream.get(other).has(id)
+      && !downstream.get(id).has(other))
+    if (!shadowed) problems.push(problem)
+  }
+
+  for (const [id, node] of analysis.nodes) {
+    if (node.join !== true) continue
+    const sources = [...new Set(
+      (analysis.incoming.get(id) ?? [])
+        .map(edge => edge.from)
+        .filter(source => analysis.nodes.has(source)),
+    )].sort()
+    if (sources.length < 2) continue
+    const others = new Set([...analysis.nodes.keys()].filter(other => other !== id))
+    const looping = cyclicIds(others, other => nodeSuccessors(analysis, other))
+    for (const source of sources) {
+      if (!looping.has(source)) continue
+      problems.push({
+        path: `nodes.${id}.join`,
+        message: `join input "${source}" is on a loop that does not pass through "${id}", so it can finish `
+          + `more than once before "${id}" runs; join a node placed after the loop's exit instead`,
+      })
+    }
+  }
+  return problems
+}
+
+/**
  * Advisory lint. None of these block a spec; they name shapes that usually mean
  * the graph is too fine, cannot finish, or has unreachable work.
  * @param {object} spec - a structurally valid GraphSpec.

@@ -16,7 +16,7 @@
  * @module dsh-langgraph
  */
 
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as langgraph from '@langchain/langgraph'
@@ -30,6 +30,7 @@ import { langchainTool } from './dsh-tools.js'
 import { downstreamOf, upstreamOf } from './compose/analysis.js'
 import { createResolver } from './compose/resolve.js'
 import { createMemorySpecStore, isSpecId, openSpecStore } from './compose/specs.js'
+import { stableStringify } from './compose/template.js'
 import { COMPOSE_ACTIONS, createComposeTool } from './compose/tool.js'
 
 /**
@@ -58,6 +59,18 @@ export const inject = ['tools']
 const RUN_TOOL = 'langgraph_run'
 const THREADS_TOOL = 'langgraph_threads'
 const COMPOSE_TOOL = 'langgraph_compose'
+const ASK_USER_TOOL = 'ask_user_question'
+// How a `config.gatedTools` call gets approved. `ask` (the default): the plugin
+// itself asks the user, in DSH's question card, about each exact call, so the
+// model never supplies the answer. `resume`: the model resumes a paused `gate`
+// with the user's chat reply, for headless sessions with no question card; the
+// model relays that answer, so it is not a boundary against the model itself.
+const GATE_APPROVAL_MODES = Object.freeze(['ask', 'resume'])
+const APPROVE_LABEL = 'Approve'
+const REJECT_LABEL = 'Reject'
+// The approval card shows the arguments up to this many characters and says how
+// many it left out.
+const APPROVAL_PREVIEW_CHARS = 4000
 // A circuit breaker, not a task budget. LangGraph shares one recursionLimit
 // across the whole call chain, so a ReAct agent inside a node spends it one
 // tool call at a time; at 25 a hard task dies mid-node. The real bounds on work
@@ -214,14 +227,23 @@ function boundedValues(values, output) {
 function compileGatedRules(raw) {
   if (!Array.isArray(raw) || raw.length === 0) return []
   return raw.map((entry, index) => {
+    // The approval card is itself an `ask_user_question` call, so gating that
+    // tool would make every approval wait for another approval.
+    const notAskUser = (tool) => {
+      if (tool === ASK_USER_TOOL) {
+        throw new Error(`config.gatedTools[${index}] cannot gate ${ASK_USER_TOOL}: dsh-langgraph asks for approvals through it`)
+      }
+      return tool
+    }
     if (typeof entry === 'string') {
       const tool = entry.trim()
       if (tool === '') throw new Error(`config.gatedTools[${index}] must be a non-empty tool name`)
-      return { tool }
+      return { tool: notAskUser(tool) }
     }
     if (entry === null || typeof entry !== 'object' || typeof entry.tool !== 'string' || entry.tool.trim() === '') {
       throw new Error(`config.gatedTools[${index}] must be a tool name or { tool, arg?, match?, graph?, reason? }`)
     }
+    notAskUser(entry.tool.trim())
     let pattern
     if (entry.match !== undefined) {
       if (typeof entry.match !== 'string' || entry.match === '') {
@@ -266,8 +288,64 @@ function matchGatedRule(rules, execution) {
   return undefined
 }
 
+/** Read `config.gateApproval`: `ask` (the default) or `resume`. */
+function gateApprovalMode(raw) {
+  if (raw === undefined) return 'ask'
+  if (GATE_APPROVAL_MODES.includes(raw)) return raw
+  throw new Error(`config.gateApproval must be ${GATE_APPROVAL_MODES.map(mode => `"${mode}"`).join(' or ')}`)
+}
+
+/** A short fingerprint of one call (tool and canonical arguments), shown on its approval card. */
+function callDigest(toolName, args) {
+  return createHash('sha256')
+    .update(`${toolName}\u0000${stableStringify(args ?? {})}`)
+    .digest('hex')
+    .slice(0, 12)
+}
+
+/**
+ * The `ask_user_question` card for one gated call: which graph asks, the tool,
+ * and the exact arguments that will run if the user approves.
+ * @param {{ graph?: string, toolName: string, args: unknown, digest: string, rule: object }} call
+ * @returns {object} one question for `askUser`.
+ */
+function approvalQuestion({ graph, toolName, args, digest, rule }) {
+  let shown
+  try {
+    shown = JSON.stringify(args ?? {}, null, 2)
+  } catch {
+    shown = String(args)
+  }
+  if (shown.length > APPROVAL_PREVIEW_CHARS) {
+    shown = `${shown.slice(0, APPROVAL_PREVIEW_CHARS)}\n… ${shown.length - APPROVAL_PREVIEW_CHARS} more characters not shown`
+  }
+  return {
+    id: 'approve',
+    header: 'Gated tool',
+    question: [
+      `${graph === undefined ? 'A LangGraph run' : `LangGraph graph "${graph}"`} wants to call the gated tool \`${toolName}\`.`,
+      ...(rule.reason === undefined ? [] : [`Gated because: ${rule.reason}`]),
+      `Arguments (call ${digest}):`,
+      shown,
+    ].join('\n'),
+    options: [
+      { label: APPROVE_LABEL, description: 'Run this exact call once' },
+      { label: REJECT_LABEL, description: 'Do not run it; the graph node fails' },
+    ],
+  }
+}
+
+/** The guard's refusal for a gated call that carries no approval. */
+function gateRequiredReason(toolName, rule, mode) {
+  const via = rule.graph === undefined ? '' : ` (recommended graph: \`${rule.graph}\`)`
+  const how = mode === 'resume'
+    ? `Stage it after a LangGraph \`gate\` node${via}, ask the user, and resume the paused thread with their answer; one resume allows one gated call.`
+    : `Call it from a LangGraph graph${via}; the user approves each exact call in DSH's question card before it runs.`
+  return `Tool "${toolName}" is gated by dsh-langgraph and cannot be called directly. ${how}`
+}
+
 /** Format active gated-tool rules for the model-facing system prompt. */
-function formatGatedGuidance(gatedRules) {
+function formatGatedGuidance(gatedRules, mode = 'ask') {
   if (!Array.isArray(gatedRules) || gatedRules.length === 0) return undefined
   const lines = gatedRules.map(rule => {
     const scope = rule.matchSource === undefined
@@ -276,7 +354,10 @@ function formatGatedGuidance(gatedRules) {
     const via = rule.graph === undefined ? '' : ` (recommended graph: \`${rule.graph}\`)`
     return `- ${scope}${via}`
   })
-  return `Gated tools (enforced — direct calls are blocked; stage through a LangGraph \`gate\` node and resume after explicit user confirmation):\n${lines.join('\n')}`
+  const how = mode === 'resume'
+    ? 'a runtime guard blocks direct calls; stage them after a LangGraph `gate` node and resume the paused thread only with the user\'s actual answer; one resume allows one gated call'
+    : 'a runtime guard blocks direct calls; call them from a LangGraph graph, and the user approves each exact call in DSH\'s question card before it runs'
+  return `Gated tools (${how}):\n${lines.join('\n')}`
 }
 
 /** One-line rendering of a graph's input schema for the agent-facing listing. */
@@ -296,9 +377,11 @@ function describeInput(entry) {
  * no-argument listing returns them on demand.
  * @param {Map<string, object>} registry - graph registry.
  * @param {boolean} ready - whether the initial registry scan has completed.
+ * @param {object[]} [gatedRules] - compiled `config.gatedTools` rules.
+ * @param {'ask' | 'resume'} [gateApproval] - how a gated call is approved.
  * @returns {string} section text.
  */
-export function renderGraphPrompt(registry, ready, gatedRules = []) {
+export function renderGraphPrompt(registry, ready, gatedRules = [], gateApproval = 'ask') {
   const intro = 'LangGraph graphs are named graphs run by `langgraph_run`. A graph is either '
     + 'profile-registered or composed with `langgraph_compose` for this session. '
     + 'They are not the `workflow` tool (`workflow` runs an ad-hoc JavaScript fan-out script).'
@@ -327,7 +410,7 @@ export function renderGraphPrompt(registry, ready, gatedRules = []) {
   ]
   const threadGuidance = 'A LangGraph thread is a durable checkpoint chain for one graph run, not a DSH Session. '
     + 'Use `langgraph_threads` to list, inspect, time-travel, or delete threads, or read a graph\'s topology.'
-  const gatedGuidance = formatGatedGuidance(gatedRules)
+  const gatedGuidance = formatGatedGuidance(gatedRules, gateApproval)
   const discovery = 'Call it with no `graph` to list the registered graphs, composed graphs, and their input schemas.'
   const base = [intro, judgement, ...composeGuidance, threadGuidance, ...(gatedGuidance === undefined ? [] : [gatedGuidance])]
   if (!ready) {
@@ -385,7 +468,19 @@ export function apply(ctx, config) {
   const uiEnabled = config?.ui !== false
   const builtinGraphs = config?.builtinGraphs
   const gatedRules = compileGatedRules(config?.gatedTools)
-  const authorizedGateCalls = new Set()
+  const gateApproval = gateApprovalMode(config?.gateApproval)
+  // Fail closed: without a guard the gated tools would run unchecked while the
+  // prompt tells the model they are gated.
+  if (gatedRules.length > 0 && typeof ctx.tools?.guard !== 'function') {
+    throw new Error('config.gatedTools needs DSH tool guards (ctx.tools.guard), which this host does not provide')
+  }
+  /**
+   * Approved gated calls: plugin-issued call id -> tool name. Each entry lets
+   * exactly one `ctx.tools.execute` call through the guard and is removed as
+   * soon as that call settles.
+   * @type {Map<string, string>}
+   */
+  const authorizedGateCalls = new Map()
   const configuredSubagentProvider = typeof config?.subagentProvider === 'string' && config.subagentProvider !== ''
     ? config.subagentProvider
     : 'spawn'
@@ -687,7 +782,54 @@ export function apply(ctx, config) {
     const buildOnly = options.buildOnly === true
     const onUsage = typeof options.onUsage === 'function' ? options.onUsage : undefined
     const gateAuth = options.gateAuth
+    const graph = typeof options.graph === 'string' ? options.graph : undefined
     const signal = exec?.signal ?? new AbortController().signal
+
+    /**
+     * Approve one gated call by registering its call id, or throw.
+     *
+     * `ask`: the plugin itself asks the user in DSH's question card, showing the
+     * exact arguments; only an explicit "Approve" lets that one call through.
+     * The answer never passes through the model, so a model that composes and
+     * resumes its own gate cannot approve itself.
+     *
+     * `resume`: a run that answered a paused gate (see `executeRun`) may make
+     * one gated call. Without that, the call goes out unapproved and the guard
+     * refuses it with the gate-required reason.
+     */
+    async function approveGatedCall(rule, toolName, argsJson, callId) {
+      if (gateApproval === 'resume') {
+        if (gateAuth?.allowed !== true) return
+        gateAuth.allowed = false
+        authorizedGateCalls.set(callId, toolName)
+        return
+      }
+      const args = argsJson === undefined ? {} : JSON.parse(argsJson)
+      const digest = callDigest(toolName, args)
+      let refusal
+      try {
+        const { answers } = await helpersRef.askUser([approvalQuestion({ graph, toolName, args, digest, rule })])
+        const answer = answers[0]
+        const approved = answer !== undefined
+          && answer.selected.length === 1
+          && answer.selected[0] === APPROVE_LABEL
+          && (answer.custom ?? '').trim() === ''
+        if (approved) {
+          authorizedGateCalls.set(callId, toolName)
+          return
+        }
+        refusal = 'the user did not approve it'
+      } catch (error) {
+        if (signal.aborted) throw error
+        refusal = `the approval question could not be asked (${error?.message ?? error}); `
+          + 'for a session without a question card, set `config.gateApproval` to "resume"'
+      }
+      const error = new Error(`gated tool "${toolName}" was not run: ${refusal} (call ${digest})`)
+      error.name = 'LangGraphGateRejectedError'
+      error.code = 'LANGGRAPH_GATE_REJECTED'
+      throw error
+    }
+
     const helpersRef = {
 
       agent,
@@ -823,20 +965,29 @@ export function apply(ctx, config) {
           throw error
         }
       },
-      /** Run one DSH tool in the calling agent's scope and return its text content. */
+      /**
+       * Run one DSH tool in the calling agent's scope and return its text content.
+       * A call matching `config.gatedTools` runs only with an approval for that
+       * exact call; see `approveGatedCall`.
+       */
       async callTool(toolName, args = {}, options = {}) {
-        const trace = options.trace === false ? undefined : tracer?.begin(`langgraph:tool ${toolName}`, args)
+        // Serialize once, so an approved call runs with exactly the arguments
+        // the approval showed, even if the caller mutates `args` meanwhile.
+        const argsJson = JSON.stringify(args ?? {})
         const callId = `${RUN_TOOL}-${Date.now()}-${callSeq++}-${randomBytes(8).toString('hex')}`
-        const authorized = gateAuth?.allowed === true
-        if (authorized) authorizedGateCalls.add(callId)
+        const gatedRule = gatedRules.length === 0
+          ? undefined
+          : matchGatedRule(gatedRules, { name: toolName, arguments: argsJson === undefined ? {} : JSON.parse(argsJson) })
+        const trace = options.trace === false ? undefined : tracer?.begin(`langgraph:tool ${toolName}`, args)
         let batch
         try {
+          if (gatedRule !== undefined) await approveGatedCall(gatedRule, toolName, argsJson, callId)
           batch = await ctx.tools.execute({
             calls: [{
               type: 'tool-call',
               id: callId,
               name: toolName,
-              arguments: JSON.stringify(args ?? {}),
+              arguments: argsJson,
             }],
             signal,
             ...(agent === undefined ? {} : { agent }),
@@ -845,11 +996,14 @@ export function apply(ctx, config) {
           tracer?.finish(trace, {
             isError: true,
             content: [{ type: 'text', text: String(error?.message ?? error) }],
-            error: { name: error?.name ?? 'Error', code: 'LANGGRAPH_TOOL_ERROR' },
+            error: {
+              name: error?.name ?? 'Error',
+              code: error?.code === 'LANGGRAPH_GATE_REJECTED' ? error.code : 'LANGGRAPH_TOOL_ERROR',
+            },
           })
           throw error
         } finally {
-          if (authorized) authorizedGateCalls.delete(callId)
+          authorizedGateCalls.delete(callId)
         }
         const settled = batch.results[0]?.result
         const text = textOf(settled)
@@ -1414,18 +1568,19 @@ export function apply(ctx, config) {
       }
 
       const pendingInterrupted = mode === 'input' ? findPendingInterrupted() : []
-      // Only a run resuming from an actually interrupted thread (a LangGraph
-      // `gate` / `interrupt()`) may authorize `config.gatedTools` calls.
+      // `resume` approval mode: a run that answers a paused gate may make one
+      // gated call (`approveGatedCall` consumes it). The pause must be the
+      // thread head exactly as a run left it: after an `edit` (checkpoint
+      // source "update"), a fork, or a replay of another checkpoint, the state
+      // is no longer what the user was asked about, so the resume carries no
+      // approval. In `ask` mode a resume authorizes nothing; every gated call is
+      // put to the user directly.
       let gateResumed = false
-      if (mode === 'resume' && thread !== undefined) {
-        if (store !== undefined && store.threadMeta(thread)?.status === 'interrupted') {
-          gateResumed = true
-        } else if (store === undefined && memoryThreads.get(thread)?.status === 'interrupted') {
-          gateResumed = true
-        } else if (checkpointed && typeof compiled.getState === 'function') {
-          const prior = await compiled.getState(config).catch(() => undefined)
-          if ((prior?.tasks ?? []).some(task => (task.interrupts?.length ?? 0) > 0)) gateResumed = true
-        }
+      if (gateApproval === 'resume' && gateAuth !== undefined && mode === 'resume' && thread !== undefined
+        && requestedCheckpoint === undefined && checkpointed && typeof compiled.getState === 'function') {
+        const head = await compiled.getState(config).catch(() => undefined)
+        const paused = (head?.tasks ?? []).some(task => (task.interrupts?.length ?? 0) > 0)
+        gateResumed = paused && head?.metadata?.source === 'loop'
       }
       if (gateAuth !== undefined) gateAuth.allowed = gateResumed
       const startedAt = Date.now()
@@ -1531,7 +1686,7 @@ export function apply(ctx, config) {
         })
         const usageTracker = createUsageTracker()
         const gateAuth = { allowed: false }
-        const helpers = createHelpers(runExec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage), gateAuth })
+        const helpers = createHelpers(runExec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage), gateAuth, graph: id })
         const done = (async () => {
           try {
             const compiled = await compile(entry, saver, helpers, graphStore)
@@ -1625,7 +1780,7 @@ export function apply(ctx, config) {
     const tracer = createTracer(exec, id, traceEnabled)
     const usageTracker = createUsageTracker()
     const gateAuth = { allowed: false }
-    const helpers = createHelpers(exec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage), gateAuth })
+    const helpers = createHelpers(exec, tracer, graphStore, { onUsage: usage => usageTracker.record(usage), gateAuth, graph: id })
     const compiled = await compile(entry, saver, helpers, graphStore)
     const checkpointed = durable || compiled.checkpointer !== undefined
     if (requestedThread !== undefined && !checkpointed) {
@@ -1842,27 +1997,23 @@ export function apply(ctx, config) {
       ctx.effect(() => systemPrompt.section({
         name: 'tool:langgraph',
         order,
-        text: () => renderGraphPrompt(registry, scannedReady, gatedRules),
+        text: () => renderGraphPrompt(registry, scannedReady, gatedRules, gateApproval),
         retirement: 'The langgraph_run graph guidance no longer applies.',
       }), 'langgraph: prompt section')
     }
   }
 
-  // --- hard tool gating ---------------------------------------------------------
-  // When `config.gatedTools` is configured, register a monotonic DSH tool guard
-  // that blocks direct calls (and gateless graph runs) to matched tools unless
-  // dispatched from a resumed, previously-interrupted LangGraph thread.
+  // --- tool gating ---------------------------------------------------------------
+  // With `config.gatedTools`, a monotonic DSH tool guard refuses every call to a
+  // matched tool except a plugin-issued call that `approveGatedCall` registered:
+  // direct model calls, subagent calls, and unapproved graph calls are refused.
   if (gatedRules.length > 0 && typeof ctx.tools?.guard === 'function') {
     ctx.effect(() => ctx.tools.guard((execution) => {
-      if (authorizedGateCalls.has(execution.callId)) return undefined
+      if (authorizedGateCalls.get(execution.callId) === execution.name) return undefined
       const matched = matchGatedRule(gatedRules, execution)
       if (matched === undefined) return undefined
-      const via = matched.graph === undefined ? '' : ` (recommended: \`${matched.graph}\`)`
       return {
-        reason: matched.reason
-          ?? `Tool "${execution.name}" is hard-gated by dsh-langgraph and cannot be called directly. `
-            + `Stage the action through a LangGraph workflow with a \`gate\` node${via}, pause for explicit user confirmation, `
-            + 'and resume the interrupted thread before executing.',
+        reason: matched.reason ?? gateRequiredReason(execution.name, matched, gateApproval),
         info: { name: 'LangGraphGateRequiredError', code: 'LANGGRAPH_GATE_REQUIRED' },
       }
     }), 'langgraph: gated tools guard')

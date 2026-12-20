@@ -26,7 +26,7 @@ import {
   TRANSFORMS,
   TRANSFORM_TYPES,
 } from './constants.js'
-import { analyze, fanOutProblems, lintWarnings } from './analysis.js'
+import { analyze, fanOutProblems, joinProblems, lintWarnings } from './analysis.js'
 import {
   deepEqual,
   hasStateKey,
@@ -834,6 +834,9 @@ export function validateSpec(input, options = {}) {
       }
       nodes.set(node.id, node)
       checkKeys(node, NODE_FIELDS[node.do], path, fail)
+      if (node.join !== undefined && typeof node.join !== 'boolean') {
+        fail(`${path}.join`, '`join` must be a boolean', 'boolean')
+      }
       switch (node.do) {
         case 'tool':
           checkToolFields(node, path)
@@ -989,6 +992,23 @@ export function validateSpec(input, options = {}) {
         fail(`nodes.${id}`, 'outgoing edges mix conditional and unconditional edges; use sequence, choice, or parallel', 'one of sequence, choice, parallel')
       }
     }
+
+    // A join compiles to one LangGraph barrier over its incoming edges, so it
+    // can only wait on nodes that run. START is not a node, and a conditional
+    // edge fires on its own instead of counting toward the barrier.
+    for (const [id, node] of nodes) {
+      if (node.join !== true) continue
+      const incoming = validEdges.filter(edge => edge.to === id)
+      if (incoming.some(edge => edge.from === START)) {
+        fail(`nodes.${id}.join`, 'a join cannot take an edge from START; put a node between START and the join', 'node -> join')
+      }
+      if (incoming.some(edge => edge.when !== undefined)) {
+        fail(`nodes.${id}.join`, 'every edge into a join must be unconditional; send the choice to one node first, then join that node', 'unconditional edges')
+      }
+      if (incoming.length < 2) {
+        warn(`nodes.${id}.join`, '`join` has no effect with fewer than two incoming edges', 'join-single-input')
+      }
+    }
   }
 
   // --- output / budget --------------------------------------------------------
@@ -1034,6 +1054,7 @@ export function validateSpec(input, options = {}) {
     const analysis = analyze(input)
     warnings.push(...lintWarnings(input, analysis))
     errors.push(...fanOutProblems(input, analysis))
+    errors.push(...joinProblems(input, analysis))
   }
 
   return { ok: errors.length === 0, errors, warnings }

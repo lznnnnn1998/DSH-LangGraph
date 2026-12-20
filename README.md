@@ -120,7 +120,11 @@ completes it: [`schema/graphspec.schema.json`](schema/graphspec.schema.json).
   `fork`; specs are immutable and session-owned; the first owner keeps the content id,
   and another session composing the same content gets a session-scoped id.
 - Registry: `graphs/*.js` (and `.ts` on Node 24.22+) filtered by `config.builtinGraphs`, plus `config.graphs`.
-- Hard gating: `config.gatedTools` registers a monotonic DSH `ctx.tools.guard()` that blocks direct calls and gateless graphs to matched tools until a LangGraph `gate` thread resumes.
+- Tool gating: `config.gatedTools` registers a monotonic DSH `ctx.tools.guard()` that refuses direct
+  calls to matched tools; a graph may call one only with an approval for that exact call. With
+  `config.gateApproval: "ask"` (the default) the plugin asks the user in DSH's question card, so the
+  model never supplies the answer. `"resume"` is for headless sessions where the user answers in
+  chat: resuming an untouched paused `gate` allows one gated call, and the model relays the answer.
 - Helpers: `callTool`, `askUser`, `subagent`, `callModel`, `chatModel`, `tools`,
   `createReactAgent`, `store`.
 - Limits: 64 nodes, 128 edges, 64 state fields, 256 KiB spec, map items 1–100, map
