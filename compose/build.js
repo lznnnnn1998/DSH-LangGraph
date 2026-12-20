@@ -3,7 +3,8 @@
  *
  * The compiler validates the spec, turns every declared state field into an
  * Annotation channel with its reducer, wraps each node executor so errors carry
- * the IR node id, and then emits sequence, choice, static fan-out, or map edges.
+ * the IR node id, and then emits sequence, choice, static fan-out, or map edges,
+ * plus one barrier edge for each `join` node.
  * It calls no model and performs no I/O; the same spec always produces the same
  * graph.
  *
@@ -199,7 +200,7 @@ function addMapNodes(graph, plan, runner, Send) {
   if (joinId !== undefined) graph.addEdge(node.id, joinId)
 }
 
-/** Emit the spec's edges, one source at a time. */
+/** Emit the spec's edges, one source at a time; the edges into a join become one barrier. */
 function connectEdges(graph, spec, langGraphStart, langGraphEnd, plans) {
   const bySource = new Map()
   for (const edge of spec.edges) {
@@ -210,6 +211,18 @@ function connectEdges(graph, spec, langGraphStart, langGraphEnd, plans) {
   const targetOf = id => id === SPEC_END
     ? langGraphEnd
     : plans.get(id)?.fanoutId ?? id
+
+  // A single-source edge triggers its target on its own, so a node reached by
+  // several edges runs once per superstep in which one of them fires. A join
+  // instead gets LangGraph's multi-source `addEdge([...sources], target)`, a
+  // barrier that fires once every source has run. Validation guarantees these
+  // edges are unconditional and that none comes from START.
+  const joins = new Map()
+  for (const node of spec.nodes) {
+    if (node.join !== true) continue
+    const sources = spec.edges.filter(edge => edge.to === node.id).map(edge => sourceOf(edge.from))
+    if (sources.length >= 2) joins.set(node.id, [...new Set(sources)])
+  }
 
   for (const edge of bySource.get(SPEC_START) ?? []) {
     graph.addEdge(langGraphStart, targetOf(edge.to))
@@ -232,10 +245,14 @@ function connectEdges(graph, spec, langGraphStart, langGraphEnd, plans) {
       }, targets)
     } else {
       // Sequence (one edge) or static fan-out (two or more): every successor
-      // runs in the same superstep, and LangGraph joins them at a shared target.
-      for (const edge of edges) graph.addEdge(source, targetOf(edge.to))
+      // starts in the next superstep. Branches of equal length meet in one
+      // superstep; validation sends anything else through a join.
+      for (const edge of edges) {
+        if (!joins.has(edge.to)) graph.addEdge(source, targetOf(edge.to))
+      }
     }
   }
+  for (const [id, sources] of joins) graph.addEdge(sources, targetOf(id))
 }
 
 /**

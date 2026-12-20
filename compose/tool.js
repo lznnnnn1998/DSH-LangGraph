@@ -260,7 +260,12 @@ or more conditional edges (choice), evaluated in order, with a when: true fallba
 the guards exhaust every value; two or more unconditional edges (static fan-out).
 Conditional and unconditional out-edges MUST NOT be mixed. The lint warns when it cannot
 see a fallback; a run with no matching guard fails.
-3.3 A node with multiple incoming edges MUST wait for all of them.
+3.3 A node runs once for each superstep in which one of its incoming edges fires, so
+parallel branches of equal length meet in one superstep. Where branches of different
+lengths, or a branch with a loop, meet, the node MUST set join: true; a join waits until
+every incoming edge has fired. Every edge into a join MUST be unconditional and MUST NOT
+come from START: send a choice to one node first, then join that node. The compiler
+rejects branches that would meet unevenly without a join.
 3.4 A cycle MUST be designed with a way out and a budget via maxSteps; the whole SCC is one
 recovery unit. The lint warns when it cannot see a conditional exit, a numeric counter, or
 an explicit budget; maxSteps is a safety net, not a substitute for a way out.
@@ -408,6 +413,9 @@ function describe(options = {}) {
           'schema?': 'JSON Schema for structured output',
           out: 'state field -> transform',
         },
+      },
+      anyNode: {
+        'join?': 'true: wait until every incoming edge has fired; required where parallel branches of different lengths meet. Every edge into a join must be unconditional, and none may come from START',
       },
       edge: {
         from: 'START or a node id',
@@ -611,10 +619,13 @@ export function createComposeTool(deps) {
     const downstreamNodes = reachable.filter(node => analysis.nodes.has(node))
     const downstreamSet = new Set(downstreamNodes)
     const upstream = upstreamOf(analysis, [from]).filter(node => node !== from && !scc.includes(node))
-    // START points at the failed region's external entries; a loop with no
-    // external entry (a disconnected cycle) starts at the failed node.
-    const externalEntries = downstreamNodes.filter(node =>
-      (analysis.incoming.get(node) ?? []).some(edge => !downstreamSet.has(edge.from)))
+    // START points at the failed SCC's external entries; a loop with no
+    // external entry (a disconnected cycle) starts at the failed node. A node
+    // further downstream also has an input inside the region, which starts it;
+    // a START edge as well would run it once early and once again later, the
+    // way uneven parallel branches do.
+    const externalEntries = downstreamNodes.filter(node => scc.includes(node)
+      && (analysis.incoming.get(node) ?? []).some(edge => !downstreamSet.has(edge.from)))
     const entries = externalEntries.length > 0 ? externalEntries : [from]
 
     const forkSpec = {
@@ -633,6 +644,13 @@ export function createComposeTool(deps) {
       ],
       ...(Array.isArray(spec.output) ? { output: [...spec.output] } : {}),
       ...(Number.isInteger(spec.maxSteps) ? { maxSteps: spec.maxSteps } : {}),
+    }
+    // A join whose other inputs already ran upstream of the fork, or that the
+    // fork starts from START, has nothing left to wait for.
+    for (const node of forkSpec.nodes) {
+      if (node.join !== true) continue
+      const incoming = forkSpec.edges.filter(edge => edge.to === node.id)
+      if (incoming.length < 2 || incoming.some(edge => edge.from === START)) delete node.join
     }
     const validation = validateSpec(forkSpec, { tools: getVisibleTools(exec) })
     let state

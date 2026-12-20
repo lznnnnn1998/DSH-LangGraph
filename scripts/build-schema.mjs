@@ -114,6 +114,11 @@ function fieldSchema(field, kind) {
       return { type: 'integer', minimum: 1, maximum: LIMITS.maxMapConcurrency }
     case 'values':
       return { type: 'object', description: 'State fields written by this node; a value may be a state reference.' }
+    case 'join':
+      return {
+        type: 'boolean',
+        description: 'When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START.',
+      }
     default:
       return true
   }

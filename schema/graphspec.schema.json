@@ -653,6 +653,10 @@
         },
         "out": {
           "$ref": "#/$defs/out"
+        },
+        "join": {
+          "type": "boolean",
+          "description": "When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START."
         }
       }
     },
@@ -704,6 +708,10 @@
         },
         "out": {
           "$ref": "#/$defs/out"
+        },
+        "join": {
+          "type": "boolean",
+          "description": "When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START."
         }
       }
     },
@@ -757,6 +765,10 @@
         },
         "out": {
           "$ref": "#/$defs/out"
+        },
+        "join": {
+          "type": "boolean",
+          "description": "When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START."
         }
       }
     },
@@ -802,6 +814,10 @@
         },
         "out": {
           "$ref": "#/$defs/out"
+        },
+        "join": {
+          "type": "boolean",
+          "description": "When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START."
         }
       }
     },
@@ -852,6 +868,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 16
+        },
+        "join": {
+          "type": "boolean",
+          "description": "When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START."
         }
       }
     },
@@ -873,6 +893,10 @@
         "values": {
           "type": "object",
           "description": "State fields written by this node; a value may be a state reference."
+        },
+        "join": {
+          "type": "boolean",
+          "description": "When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START."
         }
       }
     },
@@ -901,6 +925,10 @@
         },
         "out": {
           "$ref": "#/$defs/out"
+        },
+        "join": {
+          "type": "boolean",
+          "description": "When true, the node waits until every incoming edge has fired. Every edge into a join must be unconditional, and none may come from START."
         }
       }
     },

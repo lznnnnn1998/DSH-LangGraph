@@ -50,15 +50,18 @@ export const LIMITS = Object.freeze({
   maxMapConcurrency: 16,
 })
 
-/** The fields each node kind may carry; anything else is a typo and rejected. */
+/**
+ * The fields each node kind may carry; anything else is a typo and rejected.
+ * `join: true` makes a node wait until every incoming edge has fired.
+ */
 export const NODE_FIELDS = Object.freeze({
-  tool: Object.freeze(['id', 'do', 'tool', 'args', 'out']),
-  model: Object.freeze(['id', 'do', 'prompt', 'system', 'schema', 'provider', 'model', 'reasoningEffort', 'out']),
-  agent: Object.freeze(['id', 'do', 'prompt', 'tools', 'provider', 'model', 'reasoningEffort', 'out']),
-  gate: Object.freeze(['id', 'do', 'question', 'options', 'out']),
-  map: Object.freeze(['id', 'do', 'over', 'body', 'maxItems', 'maxConcurrency']),
-  set: Object.freeze(['id', 'do', 'values']),
-  subagent: Object.freeze(['id', 'do', 'prompt', 'schema', 'out']),
+  tool: Object.freeze(['id', 'do', 'tool', 'args', 'out', 'join']),
+  model: Object.freeze(['id', 'do', 'prompt', 'system', 'schema', 'provider', 'model', 'reasoningEffort', 'out', 'join']),
+  agent: Object.freeze(['id', 'do', 'prompt', 'tools', 'provider', 'model', 'reasoningEffort', 'out', 'join']),
+  gate: Object.freeze(['id', 'do', 'question', 'options', 'out', 'join']),
+  map: Object.freeze(['id', 'do', 'over', 'body', 'maxItems', 'maxConcurrency', 'join']),
+  set: Object.freeze(['id', 'do', 'values', 'join']),
+  subagent: Object.freeze(['id', 'do', 'prompt', 'schema', 'out', 'join']),
 })
 
 /** Fields a map body may carry; its `id` is optional and ignored. */
