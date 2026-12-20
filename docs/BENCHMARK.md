@@ -23,6 +23,9 @@ All 50 official test tasks from `sierra-research/tau-bench@59a200c` (30 requirin
 | DSH + plugin (hard-gated) | **30/50** (60.0%) | 11/30 · 19/20 | **36s** · 5.0 | 18.6K / 4.3K | **100** (25 tasks) | **0/44** |
 
 - **Hard-gated execution:** 37 durable `confirm` interrupts, **36/36** cross-process resumes across `--session-id` restarts (31 approvals, 5 rejections; 1 staged write never executed after the user ended the chat), `0` runtime errors, and `0/44` direct-bash DB bypasses verified in raw session logs.
+- **Approval mode:** these runs predate `config.gateApproval`. Each user turn is a fresh headless
+  process with no question card, so the same setup now needs `gateApproval: "resume"`: the guard
+  still refuses direct writes, and the model relays the user's chat answer to the gate.
 - **Total token cost (all 50 tasks):** `955.9K in / 398.7K out` (`0` inner LLM calls) vs stock `899.1K / 357.0K` (`+6.3% / +11.7%`), across 840 outer steps vs stock 809.
 - **Why 2-node beats 4-node:** earlier 4-node runs with an inner same-model `audit` node scored **29/50** (`1.7.2`), **28/50** (with `spec.output` projection), and **27/50** (with `reasoningEffort: "low"` audit, 57 inner calls / 9 false rejections). Removing `audit` restored accuracy and eliminated inner LLM cost.
 

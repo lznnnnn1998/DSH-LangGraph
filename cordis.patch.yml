@@ -1,9 +1,11 @@
 # Registers the LangGraph workflow tools. Graphs live in the package's `graphs/`
 # directory; `config.builtinGraphs` (`false` or an array of ids) filters which
 # bundled graphs are loaded, `config.graphs` adds more modules, `config.gatedTools`
-# registers a monotonic DSH tool guard requiring matched tools (or regex-matched
-# arguments) to run only after resuming an interrupted LangGraph gate,
-# `config.recursionLimit` bounds a run, `config.model` overrides the route graph
+# registers a monotonic DSH tool guard that lets matched tools (or regex-matched
+# arguments) run only from a graph, with an approval for each exact call: the user
+# answers DSH's question card (`config.gateApproval: ask`, the default), or in a
+# headless session the model resumes a paused LangGraph gate with the user's chat
+# answer (`config.gateApproval: resume`), `config.recursionLimit` bounds a run, `config.model` overrides the route graph
 # nodes use for model calls, `config.trace: false` turns off the Trajectory
 # sub-call trace, `config.prompt: false` turns off the model-facing system-prompt
 # graph guidance, `config.background: false` hides background runs,

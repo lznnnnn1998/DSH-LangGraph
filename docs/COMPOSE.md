@@ -158,6 +158,12 @@ Ask the user, then resume the same thread with `resume: <raw answer>`. `options`
 only; the resume value goes through `out`. For label answers use `out: { decision: "text" }`
 and an `eq` guard; `bool` accepts only `true`/`false`.
 
+A gate's answer is a routing input, not an authorization. When the profile sets
+`config.gatedTools`, a call to a gated tool needs its own approval: by default
+(`gateApproval: "ask"`) the plugin asks the user in DSH's question card about the exact
+call, whatever the gate answered; with `gateApproval: "resume"` (headless sessions where
+the user answers in chat) resuming an untouched paused gate allows one gated call.
+
 When a spec declares `output`, `langgraph_run` projects the returned `state` to those
 fields on both `interrupted` and `completed` results (the full state stays in the
 checkpoint and remains readable through `langgraph_threads`). Any inner `model` or `agent`
